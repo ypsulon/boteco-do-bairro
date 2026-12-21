@@ -88,6 +88,15 @@ function traduzirErro(erro) {
     if (/email not confirmed/i.test(msg)) {
         return 'E-mail ainda não confirmado. Fale com um dos donos.';
     }
+    if (/password should be at least|password.*too short/i.test(msg)) {
+        return 'A nova senha precisa ter pelo menos 8 caracteres.';
+    }
+    if (/same.*password|different from the old/i.test(msg)) {
+        return 'A nova senha precisa ser diferente da senha atual.';
+    }
+    if (/weak password|password.*weak/i.test(msg)) {
+        return 'Senha fraca demais. Use uma senha mais forte, com letras e números.';
+    }
     return msg;
 }
 
@@ -192,6 +201,38 @@ function seloPromo(prod) {
     return temPromo(prod)
         ? ` <span class="badge badge-promo" title="Promoção no varejo">${escaparHtml(textoPromo(prod))}</span>`
         : '';
+}
+
+// ===== Produto sem preço (trava também no servidor) =====
+// O servidor recusa adicionar_item com preço <= 0 no tipo escolhido;
+// aqui a tela avisa em vermelho e bloqueia antes de tentar.
+function semPrecoVarejo(prod) {
+    return !prod || numero(prod.preco) <= 0;
+}
+
+function semPrecoAtacado(prod) {
+    return !prod || numero(prod.precoAtacado) <= 0;
+}
+
+function semPrecoNoTipo(prod, tipo) {
+    return tipo === 'atacado' ? semPrecoAtacado(prod) : semPrecoVarejo(prod);
+}
+
+// Selo curto p/ seletor da comanda; no estoque vai o texto completo.
+function seloSemPreco(prod, tipo) {
+    if (semPrecoVarejo(prod)) {
+        return ' <span class="badge badge-sem-preco">⚠️ SEM PREÇO</span>';
+    }
+    if (tipo === 'atacado' && semPrecoAtacado(prod)) {
+        return ' <span class="badge badge-sem-preco">⚠️ SEM PREÇO ATACADO</span>';
+    }
+    return '';
+}
+
+function mensagemSemPreco(prod, tipo) {
+    const rotuloTipo = tipo === 'atacado' ? 'de atacado' : 'de varejo';
+    return `⚠️ "${prod ? prod.nome : 'Produto'}" está sem preço ${rotuloTipo}. ` +
+        'É preciso cadastrar o preço do produto (dono: aba Estoque > Editar) antes de lançar na comanda.';
 }
 
 function arredondarCentavos(valor) {
@@ -502,7 +543,63 @@ async function sair() {
     perfil = null;
     mesaAtualIndex = null;
     document.getElementById('modal-mesa').classList.add('hidden');
+    document.getElementById('modal-senha').classList.add('hidden');
     mostrarLogin();
+}
+
+// ===== Trocar senha (dono e garçom) =====
+// Donos/garçons recebem senha temporária e trocam aqui pela própria.
+function validarNovaSenha(nova, confirma) {
+    if (!nova || nova.length < 8) return 'A nova senha precisa ter pelo menos 8 caracteres.';
+    if (nova !== confirma) return 'A confirmação não bate com a nova senha. Digite as duas iguais.';
+    return null;
+}
+
+function mostrarFeedbackSenha(mensagem, sucesso = false) {
+    const feedback = document.getElementById('senha-feedback');
+    feedback.textContent = mensagem;
+    feedback.className = `senha-feedback ${sucesso ? 'senha-sucesso' : 'senha-erro'}`;
+}
+
+function abrirModalSenha() {
+    if (!usuario) return;
+    document.getElementById('senha-nova').value = '';
+    document.getElementById('senha-confirma').value = '';
+    document.getElementById('senha-feedback').className = 'senha-feedback hidden';
+    document.getElementById('modal-senha').classList.remove('hidden');
+    document.getElementById('senha-nova').focus();
+}
+
+function fecharModalSenha() {
+    document.getElementById('modal-senha').classList.add('hidden');
+    document.getElementById('senha-nova').value = '';
+    document.getElementById('senha-confirma').value = '';
+}
+
+async function trocarSenha() {
+    if (!sb || !usuario) return;
+    const nova = document.getElementById('senha-nova').value;
+    const confirma = document.getElementById('senha-confirma').value;
+    const erroValidacao = validarNovaSenha(nova, confirma);
+    if (erroValidacao) {
+        mostrarFeedbackSenha(erroValidacao);
+        return;
+    }
+    const btn = document.getElementById('senha-salvar-btn');
+    btn.disabled = true;
+    btn.textContent = 'Salvando...';
+    try {
+        const { error } = await sb.auth.updateUser({ password: nova });
+        if (error) throw error;
+        document.getElementById('senha-nova').value = '';
+        document.getElementById('senha-confirma').value = '';
+        mostrarFeedbackSenha('✅ Senha trocada com sucesso. Use a nova senha no próximo login.', true);
+    } catch (e) {
+        mostrarFeedbackSenha(traduzirErro(e));
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Salvar nova senha';
+    }
 }
 
 async function aoMudarSessao(session) {
@@ -610,22 +707,59 @@ async function adicionarMesa() {
     }
 }
 
+function tipoPedidoAtual() {
+    return document.getElementById('pedido-tipo')?.value === 'atacado' ? 'atacado' : 'varejo';
+}
+
+// Bloqueado p/ lançar: esgotado ou sem preço no tipo escolhido.
+// O botão continua tocável (aria-disabled) só para explicar o motivo.
+function produtoBloqueado(prod, tipo) {
+    return !prod || prod.qtd <= 0 || semPrecoNoTipo(prod, tipo);
+}
+
 function selecionarProduto(id) {
     const prod = produtoPorId(id);
-    if (!prod || prod.qtd <= 0) return;
+    if (!prod) return;
+    const tipo = tipoPedidoAtual();
+    if (prod.qtd <= 0) {
+        alert(`"${prod.nome}" está esgotado no estoque.`);
+        return;
+    }
+    if (semPrecoNoTipo(prod, tipo)) {
+        alert(mensagemSemPreco(prod, tipo));
+        return;
+    }
     document.getElementById('select-produto').value = id;
     preencherSelectProdutos();
+}
+
+// Aviso + botão Adicionar conforme o produto selecionado e o tipo.
+function atualizarEstadoAdicionar() {
+    const aviso = document.getElementById('aviso-produto-sem-preco');
+    const btn = document.getElementById('btn-adicionar-item');
+    if (!aviso || !btn) return;
+    const prod = produtoPorId(document.getElementById('select-produto')?.value);
+    const tipo = tipoPedidoAtual();
+    if (prod && semPrecoNoTipo(prod, tipo)) {
+        aviso.textContent = mensagemSemPreco(prod, tipo);
+        aviso.classList.remove('hidden');
+        btn.disabled = true;
+    } else {
+        aviso.classList.add('hidden');
+        btn.disabled = false;
+    }
 }
 
 // Seletor visual com foto (o <select> oculto guarda o id escolhido).
 function preencherSelectProdutos() {
     const select = document.getElementById('select-produto');
     if (!select) return;
+    const tipo = tipoPedidoAtual();
     const selecionado = select.value;
     select.innerHTML = estoque.length === 0
         ? '<option value="">Nenhum produto cadastrado</option>'
         : estoque.map(p =>
-            `<option value="${p.id}" ${p.qtd <= 0 ? 'disabled' : ''}>${escaparHtml(p.nome)}</option>`
+            `<option value="${p.id}" ${produtoBloqueado(p, tipo) ? 'disabled' : ''}>${escaparHtml(p.nome)}</option>`
         ).join('');
     if (selecionado && estoque.some(p => p.id === selecionado)) select.value = selecionado;
 
@@ -635,16 +769,23 @@ function preencherSelectProdutos() {
     const visiveis = estoque.filter(p => p.nome.toLowerCase().includes(busca));
     seletor.innerHTML = visiveis.length === 0
         ? '<p class="seletor-vazio">Nenhum produto encontrado.</p>'
-        : visiveis.map(p => `
+        : visiveis.map(p => {
+            const bloqueado = produtoBloqueado(p, tipo);
+            const semPreco = semPrecoNoTipo(p, tipo);
+            return `
             <button type="button" role="option" aria-selected="${select.value === p.id}"
-                class="produto-opcao ${select.value === p.id ? 'selecionado' : ''}"
-                ${p.qtd <= 0 ? 'disabled' : ''} onclick="selecionarProduto('${p.id}')">
+                aria-disabled="${bloqueado}"
+                class="produto-opcao ${select.value === p.id ? 'selecionado' : ''} ${bloqueado ? 'bloqueado' : ''} ${semPreco ? 'sem-preco' : ''}"
+                onclick="selecionarProduto('${p.id}')">
                 ${htmlFotoProduto(p, 'produto-foto item-foto')}
                 <span class="produto-opcao-info">
-                    <strong>${escaparHtml(p.nome)}</strong>${seloPromo(p)}<br>
+                    <strong>${escaparHtml(p.nome)}</strong>${seloPromo(p)}${seloSemPreco(p, tipo)}<br>
                     <small>Varejo ${formatarMoeda(p.preco)} • Atacado ${formatarMoeda(p.precoAtacado)} • Disp: ${p.qtd} un${p.qtd <= 0 ? ' — ESGOTADO' : ''}</small>
+                    ${semPreco ? `<br><small class="texto-sem-preco">⚠️ Sem preço ${tipo === 'atacado' && !semPrecoVarejo(p) ? 'de atacado' : 'de varejo'} — cadastre o preço do produto para lançar.</small>` : ''}
                 </span>
-            </button>`).join('');
+            </button>`;
+        }).join('');
+    atualizarEstadoAdicionar();
 }
 
 function abrirModalMesa(index) {
@@ -689,6 +830,12 @@ async function adicionarItemMesa() {
     const qtd = Number(document.getElementById('pedido-qtd').value);
     if (!prodId || !Number.isInteger(qtd) || qtd < 1) {
         alert('Informe uma quantidade válida (número inteiro a partir de 1).');
+        return;
+    }
+    const prodSelecionado = produtoPorId(prodId);
+    if (prodSelecionado && semPrecoNoTipo(prodSelecionado, tipo)) {
+        alert(mensagemSemPreco(prodSelecionado, tipo));
+        atualizarEstadoAdicionar();
         return;
     }
     try {
@@ -1263,8 +1410,17 @@ function renderInventario() {
     const valorCusto = estoque.reduce((acc, p) => acc + p.custo * p.qtd, 0);
     const valorVarejo = estoque.reduce((acc, p) => acc + p.preco * p.qtd, 0);
     const alertas = estoque.filter(emAlerta).length;
+    const semPreco = estoque.filter(semPrecoVarejo).length;
+    const alertaSemPreco = document.getElementById('estoque-alerta-sem-preco');
+    if (alertaSemPreco) {
+        alertaSemPreco.innerHTML = semPreco > 0
+            ? `⚠️ <strong>${semPreco} ${semPreco === 1 ? 'produto sem preço' : 'produtos sem preço'}</strong> — é preciso cadastrar o preço do produto (Editar) para poder lançar na comanda.`
+            : '';
+        alertaSemPreco.classList.toggle('hidden', semPreco === 0);
+    }
     document.getElementById('estoque-totais').innerHTML = `
         <div class="resumo-row"><span>Produtos cadastrados</span><strong>${estoque.length}</strong></div>
+        ${semPreco > 0 ? `<div class="resumo-row linha-sem-preco"><span>⚠️ Produtos sem preço</span><strong>${semPreco}</strong></div>` : ''}
         <div class="resumo-row"><span>Unidades em estoque</span><strong>${totalUnidades}</strong></div>
         <div class="resumo-row"><span>Valor em estoque (custo)</span><span>${formatarMoeda(valorCusto)}</span></div>
         <div class="resumo-row"><span>Valor em estoque (varejo)</span><span>${formatarMoeda(valorVarejo)}</span></div>
@@ -1286,11 +1442,13 @@ function renderInventario() {
             : (emAlerta(prod) ? '<span class="badge badge-warning">ESTOQUE BAIXO</span>' : '');
         const margemVarejo = margem(prod.preco, prod.custo);
         const margemAtacado = margem(prod.precoAtacado, prod.custo);
+        const semPreco = semPrecoVarejo(prod);
         return `
-            <div class="item-row produto-row">
+            <div class="item-row produto-row ${semPreco ? 'produto-sem-preco' : ''}">
                 ${htmlFotoProduto(prod)}
                 <div class="produto-info">
-                    <strong>${escaparHtml(prod.nome)}</strong> ${alerta}${seloPromo(prod)}<br>
+                    <strong>${escaparHtml(prod.nome)}</strong> ${alerta}${seloPromo(prod)}${semPreco ? ' <span class="badge badge-sem-preco">⚠️ SEM PREÇO — cadastre o preço do produto</span>' : ''}<br>
+                    ${semPreco ? '<small class="texto-sem-preco">⚠️ Sem preço de varejo: este produto não pode ser lançado na comanda. Toque em Editar e cadastre o preço.</small><br>' : ''}
                     <small>Custo ${formatarMoeda(prod.custo)} • Varejo <span style="color: var(--primary);">${formatarMoeda(prod.preco)}</span> • Atacado ${formatarMoeda(prod.precoAtacado)}</small><br>
                     ${temPromo(prod) ? `<small class="promo-economia">Promoção no varejo: ${escaparHtml(textoPromo(prod))}</small><br>` : ''}
                     <small style="color: var(--text-muted);">Margem varejo ${formatarMoeda(margemVarejo.valor)} (${formatarPercentual(margemVarejo.percentual)}) • atacado ${formatarMoeda(margemAtacado.valor)} (${formatarPercentual(margemAtacado.percentual)})</small><br>

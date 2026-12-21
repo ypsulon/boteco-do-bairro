@@ -20,6 +20,7 @@
     </div>
     <div id="usuario-info" class="usuario-info hidden">
         <span id="usuario-nome"></span>
+        <button class="btn btn-primary btn-sm" onclick="abrirModalSenha()">Trocar senha</button>
         <button class="btn btn-primary btn-sm" onclick="sair()">Sair</button>
     </div>
 </header>
@@ -56,6 +57,7 @@
 
 <!-- TELA 2: ESTOQUE -->
 <div id="view-inventario" class="container hidden">
+    <div id="estoque-alerta-sem-preco" class="alerta-sem-preco hidden" role="alert"></div>
     <div class="card">
         <h3>Resumo do estoque</h3>
         <div id="estoque-totais"></div>
@@ -245,13 +247,14 @@
             <div id="produto-seletor" class="produto-seletor" role="listbox" aria-label="Produtos"></div>
             <select id="select-produto" class="hidden" aria-hidden="true" tabindex="-1"></select>
             <div class="row-inputs align-center">
-                <select id="pedido-tipo" class="input-tipo">
+                <select id="pedido-tipo" class="input-tipo" onchange="preencherSelectProdutos()">
                     <option value="varejo" selected>Varejo</option>
                     <option value="atacado">Atacado</option>
                 </select>
                 <input type="number" id="pedido-qtd" value="1" min="1" step="1" class="input-qtd">
-                <button class="btn btn-primary flex-1" onclick="adicionarItemMesa()">Adicionar</button>
+                <button class="btn btn-primary flex-1" id="btn-adicionar-item" onclick="adicionarItemMesa()">Adicionar</button>
             </div>
+            <p id="aviso-produto-sem-preco" class="aviso-sem-preco hidden" role="alert"></p>
         </div>
 
         <div class="modal-section">
@@ -288,6 +291,25 @@
 </div>
 
 </div><!-- /#app -->
+
+<!-- MODAL TROCAR SENHA -->
+<div id="modal-senha" class="modal modal-senha hidden">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2>Trocar senha</h2>
+            <button class="btn btn-danger btn-sm" onclick="fecharModalSenha()">X</button>
+        </div>
+        <p class="ajuda-campo">Defina uma senha só sua, com pelo menos 8 caracteres. Vale para dono e garçom.</p>
+        <label class="field-label" for="senha-nova">Nova senha</label>
+        <input type="password" id="senha-nova" autocomplete="new-password" placeholder="Mínimo de 8 caracteres">
+        <label class="field-label" for="senha-confirma">Confirmar nova senha</label>
+        <input type="password" id="senha-confirma" autocomplete="new-password" placeholder="Repita a nova senha"
+               onkeydown="if (event.key === 'Enter') trocarSenha()">
+        <p id="senha-feedback" class="senha-feedback hidden" role="alert"></p>
+        <button class="btn btn-success full-width" id="senha-salvar-btn" onclick="trocarSenha()">Salvar nova senha</button>
+        <button class="btn btn-danger full-width" onclick="fecharModalSenha()">Cancelar</button>
+    </div>
+</div>
 
 <nav id="nav-principal" class="hidden">
     <button id="tab-mesas" class="active" onclick="mudarAba('mesas')">🪑 Mesas</button>

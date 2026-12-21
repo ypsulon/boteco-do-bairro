@@ -630,3 +630,68 @@ button:disabled { opacity: 0.55; cursor: wait; }
 }
 
 #prod-foto-url { flex: 1; min-width: 0; }
+
+/* Produto sem preço: destaque vermelho (estoque e comanda) */
+.alerta-sem-preco {
+    background: #4a0f12;
+    border: 2px solid var(--danger);
+    color: #ffb3b5;
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 15px;
+    font-size: 1rem;
+    line-height: 1.45;
+}
+
+.alerta-sem-preco strong { color: #fff; }
+
+.linha-sem-preco { color: #ff9d9d; font-weight: bold; }
+
+.produto-row.produto-sem-preco {
+    background: #2e0d0f;
+    border: 2px solid var(--danger);
+    border-radius: 10px;
+    padding: 12px;
+    margin-bottom: 10px;
+}
+
+.badge-sem-preco {
+    background: var(--danger);
+    color: #fff;
+    white-space: normal;
+}
+
+.texto-sem-preco {
+    color: #ff9d9d;
+    font-weight: bold;
+}
+
+.produto-opcao.bloqueado { opacity: 0.55; cursor: not-allowed; }
+.produto-opcao.sem-preco { background: #2e0d0f; box-shadow: inset 3px 0 0 var(--danger); }
+.produto-opcao.sem-preco:hover { background: #3a1114; }
+
+.aviso-sem-preco {
+    background: #4a0f12;
+    border: 1px solid var(--danger);
+    color: #ffb3b5;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-top: 10px;
+    font-size: 0.92rem;
+    font-weight: bold;
+    line-height: 1.45;
+}
+
+/* Modal trocar senha */
+.modal-senha { z-index: 300; }
+
+.senha-feedback {
+    border-radius: 6px;
+    padding: 10px;
+    margin: 10px 0;
+    font-size: 0.92rem;
+    line-height: 1.45;
+}
+
+.senha-erro { background: #3a1414; color: #ff9d9d; border: 1px solid var(--danger); }
+.senha-sucesso { background: #14301a; color: #a5e8ae; border: 1px solid var(--success); }
