@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0a0a0a">
+    <title>Boteco do Bairro — Gestão de Mesas & Comandas</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+    <img src="logo.png" alt="Boteco do Bairro" class="header-logo">
+    <div>
+        <h1>Boteco do Bairro</h1>
+        <p class="header-sub">Controle de Mesas & Estoque</p>
+    </div>
+</header>
+
+<!-- TELA 1: MESAS -->
+<div id="view-mesas" class="container">
+    <div class="section-header">
+        <h2>Mesas</h2>
+        <button class="btn btn-primary btn-sm" onclick="adicionarMesa()">+ Nova Mesa</button>
+    </div>
+    <div id="mesas-container" class="mesas-grid"></div>
+</div>
+
+<!-- TELA 2: ESTOQUE -->
+<div id="view-inventario" class="container hidden">
+    <div class="card">
+        <h3>Resumo do estoque</h3>
+        <div id="estoque-totais"></div>
+    </div>
+
+    <div class="card">
+        <h3 id="produto-form-titulo">Adicionar Produto ao Estoque</h3>
+        <label class="field-label" for="prod-nome">Nome do produto</label>
+        <input type="text" id="prod-nome" placeholder="Ex: Cerveja 600ml">
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="prod-custo">Custo por unidade (R$)</label>
+                <input type="text" inputmode="decimal" id="prod-custo" placeholder="Ex: 8,50">
+            </div>
+            <div class="field">
+                <label class="field-label" for="prod-preco">Preço varejo (R$)</label>
+                <input type="text" inputmode="decimal" id="prod-preco" placeholder="Ex: 16,00">
+            </div>
+        </div>
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="prod-atacado">Preço atacado (R$)</label>
+                <input type="text" inputmode="decimal" id="prod-atacado" placeholder="Ex: 13,00">
+            </div>
+            <div class="field">
+                <label class="field-label" for="prod-qtd">Estoque (unidades)</label>
+                <input type="number" id="prod-qtd" min="0" step="1" placeholder="Ex: 48">
+            </div>
+        </div>
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="prod-un-fardo">Unidades por fardo/caixa</label>
+                <input type="number" id="prod-un-fardo" min="1" step="1" value="1">
+            </div>
+            <div class="field">
+                <label class="field-label" for="prod-minimo-caixas">Alertar abaixo de (caixas)</label>
+                <input type="number" id="prod-minimo-caixas" min="0" step="1" value="2">
+            </div>
+        </div>
+        <button class="btn btn-success full-width" id="produto-salvar-btn" onclick="salvarProduto()">Salvar Produto</button>
+        <button class="btn btn-danger full-width hidden" id="produto-cancelar-btn" onclick="cancelarEdicaoProduto()">Cancelar edição</button>
+    </div>
+
+    <div class="card">
+        <h3>Produtos Cadastrados</h3>
+        <input type="text" id="prod-busca" placeholder="🔎 Buscar produto..." oninput="renderInventario()">
+        <div id="inventario-lista"></div>
+    </div>
+</div>
+
+<!-- TELA 3: CAIXA -->
+<div id="view-historico" class="container hidden">
+    <div class="card">
+        <h3>Receita, despesas e lucro</h3>
+        <div id="caixa-resumo"></div>
+    </div>
+
+    <div class="card">
+        <h3>Filtro por data</h3>
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="filtro-inicio">Início</label>
+                <input type="date" id="filtro-inicio" onchange="renderHistorico()">
+            </div>
+            <div class="field">
+                <label class="field-label" for="filtro-fim">Fim</label>
+                <input type="date" id="filtro-fim" onchange="renderHistorico()">
+            </div>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="limparFiltroData()">Limpar filtro</button>
+        <div id="filtro-resumo" class="resumo"></div>
+    </div>
+
+    <div class="card">
+        <h3>Contas fechadas</h3>
+        <div id="historico-lista"></div>
+    </div>
+
+    <div class="card">
+        <h3>Lançar despesa</h3>
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="despesa-data">Data</label>
+                <input type="date" id="despesa-data">
+            </div>
+            <div class="field">
+                <label class="field-label" for="despesa-categoria">Categoria</label>
+                <select id="despesa-categoria">
+                    <option>Aluguel</option>
+                    <option>Funcionário</option>
+                    <option>Fornecedor</option>
+                    <option>Luz/Água</option>
+                    <option selected>Outros</option>
+                </select>
+            </div>
+        </div>
+        <input type="text" id="despesa-descricao" placeholder="Descrição (ex: conta de luz)">
+        <input type="text" inputmode="decimal" id="despesa-valor" placeholder="Valor (R$) ex: 350,00">
+        <button class="btn btn-success full-width" onclick="salvarDespesa()">Salvar despesa</button>
+        <h4 class="subtitulo">Despesas lançadas</h4>
+        <div id="despesas-lista"></div>
+    </div>
+
+    <div class="card">
+        <h3>Entrada / saída manual de caixa</h3>
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="movimento-data">Data</label>
+                <input type="date" id="movimento-data">
+            </div>
+            <div class="field">
+                <label class="field-label" for="movimento-tipo">Tipo</label>
+                <select id="movimento-tipo">
+                    <option>Suprimento</option>
+                    <option>Sangria</option>
+                    <option>Retirada</option>
+                    <option>Outra entrada</option>
+                    <option>Outra saída</option>
+                </select>
+            </div>
+        </div>
+        <input type="text" id="movimento-descricao" placeholder="Descrição (ex: troco / depósito no banco)">
+        <input type="text" inputmode="decimal" id="movimento-valor" placeholder="Valor (R$) ex: 100,00">
+        <button class="btn btn-success full-width" onclick="salvarMovimento()">Salvar lançamento</button>
+        <h4 class="subtitulo">Lançamentos de caixa</h4>
+        <div id="movimentos-lista"></div>
+    </div>
+
+    <div class="card">
+        <h3>Fechamento de caixa do dia</h3>
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="fechamento-data">Data</label>
+                <input type="date" id="fechamento-data" onchange="renderFechamentoPreview()">
+            </div>
+            <div class="field">
+                <label class="field-label" for="fechamento-contado">Dinheiro contado (R$)</label>
+                <input type="text" inputmode="decimal" id="fechamento-contado" placeholder="Ex: 250,00" oninput="renderFechamentoPreview()">
+            </div>
+        </div>
+        <div id="fechamento-preview" class="resumo"></div>
+        <button class="btn btn-success full-width" onclick="fecharDia()">Fechar o dia</button>
+        <h4 class="subtitulo">Fechamentos anteriores</h4>
+        <div id="fechamentos-lista"></div>
+    </div>
+</div>
+
+<!-- TELA 4: DASHBOARD -->
+<div id="view-dashboard" class="container hidden">
+    <div id="dashboard-conteudo"></div>
+    <div class="card">
+        <h3>Tabela mensal (últimos 12 meses)</h3>
+        <div id="tabela-mensal" class="tabela-wrap"></div>
+    </div>
+</div>
+
+<!-- MODAL DA COMANDA DA MESA -->
+<div id="modal-mesa" class="modal hidden">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h2 id="modal-titulo">Mesa 1</h2>
+            <button class="btn btn-danger btn-sm" onclick="fecharModal()">X</button>
+        </div>
+
+        <label for="mesa-cliente">Nome do Cliente:</label>
+        <input type="text" id="mesa-cliente" placeholder="Ex: João Silva" oninput="atualizarCliente()">
+
+        <div class="modal-section">
+            <h4>Adicionar Item ao Pedido</h4>
+            <select id="select-produto"></select>
+            <div class="row-inputs align-center">
+                <select id="pedido-tipo" class="input-tipo">
+                    <option value="varejo" selected>Varejo</option>
+                    <option value="atacado">Atacado</option>
+                </select>
+                <input type="number" id="pedido-qtd" value="1" min="1" step="1" class="input-qtd">
+                <button class="btn btn-primary flex-1" onclick="adicionarItemMesa()">Adicionar</button>
+            </div>
+        </div>
+
+        <div class="modal-section">
+            <h4>Consumo da Mesa</h4>
+            <div id="mesa-itens-lista"></div>
+        </div>
+
+        <div class="modal-section">
+            <h4>Fechamento</h4>
+            <label class="check-row">
+                <input type="checkbox" id="fechar-taxa" onchange="renderResumoFechamento()">
+                Taxa de serviço (10%)
+            </label>
+            <div class="row-inputs">
+                <input type="text" inputmode="decimal" id="fechar-desconto" placeholder="Desconto (R$) ex: 5,00" oninput="renderResumoFechamento()">
+                <select id="fechar-pagamento">
+                    <option>Dinheiro</option>
+                    <option>Pix</option>
+                    <option>Cartão de crédito</option>
+                    <option>Cartão de débito</option>
+                    <option>Fiado</option>
+                </select>
+            </div>
+            <div id="fechar-resumo" class="resumo"></div>
+        </div>
+
+        <div class="modal-footer">
+            <h3>Total: <span id="mesa-total" class="text-primary">R$ 0,00</span></h3>
+            <button class="btn btn-success" onclick="fecharConta()">Fechar Conta</button>
+        </div>
+    </div>
+</div>
+
+<nav>
+    <button id="tab-mesas" class="active" onclick="mudarAba('mesas')">🪑 Mesas</button>
+    <button id="tab-inventario" onclick="mudarAba('inventario')">📦 Estoque</button>
+    <button id="tab-historico" onclick="mudarAba('historico')">🧾 Caixa</button>
+    <button id="tab-dashboard" onclick="mudarAba('dashboard')">📊 Dashboard</button>
+</nav>
+
+<script src="app.js"></script>
+</body>
+</html>

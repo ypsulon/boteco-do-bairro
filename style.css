@@ -1,0 +1,465 @@
+:root {
+    /* Paleta da logo Boteco do Bairro: preto, dourado e creme */
+    --bg: #0a0a0a;
+    --surface: #171410;
+    --surface-light: #241e16;
+    --primary: #f5b921;
+    --primary-dark: #b97e10;
+    --success: #4caf50;
+    --danger: #e5484d;
+    --text: #fff6e5;
+    --text-muted: #c9bba3;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    font-family: 'Segoe UI', Roboto, sans-serif;
+}
+
+body {
+    background-color: var(--bg);
+    color: var(--text);
+    padding-bottom: 70px;
+}
+
+/* Cabeçalho e Navegação */
+header {
+    background: var(--surface);
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    border-bottom: 2px solid var(--primary-dark);
+}
+
+.header-logo {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+
+header h1 {
+    font-size: 1.3rem;
+    color: var(--text);
+    letter-spacing: 0.5px;
+}
+
+.header-sub {
+    color: var(--primary);
+    font-size: 0.85rem;
+    font-weight: bold;
+}
+
+nav {
+    position: fixed;
+    bottom: 0;
+    width: 100%;
+    background: var(--surface);
+    display: flex;
+    border-top: 1px solid #333;
+    z-index: 100;
+}
+
+nav button {
+    flex: 1;
+    padding: 15px;
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 1rem;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+nav button.active {
+    color: var(--primary);
+    border-top: 3px solid var(--primary);
+}
+
+.container {
+    padding: 20px;
+    max-width: 900px;
+    margin: 0 auto;
+}
+
+.section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.hidden {
+    display: none !important;
+}
+
+/* Grid de Mesas */
+.mesas-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 15px;
+}
+
+.mesa-card {
+    background: var(--surface);
+    border-radius: 10px;
+    padding: 15px;
+    text-align: center;
+    cursor: pointer;
+    border: 2px solid var(--success);
+    transition: 0.2s;
+}
+
+.mesa-card.ocupada {
+    border-color: var(--danger);
+    background: #2a1818;
+}
+
+.mesa-card h3 {
+    font-size: 1.2rem;
+    margin-bottom: 5px;
+}
+
+.mesa-card p {
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.mesa-card .total {
+    margin-top: 10px;
+    font-weight: bold;
+    color: var(--primary);
+}
+
+/* Botões e Inputs */
+input, select {
+    width: 100%;
+    padding: 10px;
+    margin: 8px 0;
+    border-radius: 6px;
+    border: 1px solid #444;
+    background: var(--surface-light);
+    color: var(--text);
+    font-size: 1rem;
+}
+
+.row-inputs {
+    display: flex;
+    gap: 10px;
+}
+
+.align-center {
+    align-items: center;
+}
+
+.input-qtd {
+    width: 80px;
+}
+
+.flex-1 {
+    flex: 1;
+}
+
+.full-width {
+    width: 100%;
+    margin-top: 5px;
+}
+
+.btn {
+    padding: 10px 15px;
+    border: none;
+    border-radius: 6px;
+    font-weight: bold;
+    cursor: pointer;
+    font-size: 0.95rem;
+    color: #fff;
+}
+
+.btn-primary {
+    background: var(--primary);
+    color: #000;
+}
+
+.btn-success {
+    background: var(--success);
+}
+
+.btn-danger {
+    background: var(--danger);
+}
+
+.btn-sm {
+    padding: 5px 10px;
+    font-size: 0.85rem;
+}
+
+.text-primary {
+    color: var(--primary);
+}
+
+/* Listas e Tabelas */
+.card {
+    background: var(--surface);
+    padding: 15px;
+    border-radius: 10px;
+    margin-bottom: 15px;
+}
+
+.item-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid #333;
+}
+
+.item-row:last-child {
+    border-bottom: none;
+}
+
+.qty-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+/* Modal */
+.modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0,0,0,0.85);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 15px;
+    z-index: 200;
+}
+
+.modal-content {
+    background: var(--surface);
+    width: 100%;
+    max-width: 500px;
+    max-height: 90vh;
+    overflow-y: auto;
+    border-radius: 12px;
+    padding: 20px;
+}
+
+.modal-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.modal-section {
+    margin: 15px 0;
+    padding-top: 10px;
+    border-top: 1px solid #333;
+}
+
+.modal-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 20px;
+    padding-top: 15px;
+    border-top: 2px solid #444;
+}
+
+/* Fechamento, caixa e alertas de estoque */
+.check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0;
+    cursor: pointer;
+}
+
+.check-row input {
+    width: auto;
+    margin: 0;
+}
+
+.resumo {
+    margin-top: 10px;
+}
+
+.resumo-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 0;
+    color: var(--text-muted);
+}
+
+.resumo-row.total-row {
+    color: var(--text);
+    font-weight: bold;
+    font-size: 1.05rem;
+    border-bottom: 1px solid #333;
+    padding-bottom: 8px;
+    margin-bottom: 4px;
+}
+
+.text-danger {
+    color: var(--danger);
+}
+
+.badge {
+    font-size: 0.65rem;
+    font-weight: bold;
+    padding: 2px 6px;
+    border-radius: 4px;
+    vertical-align: middle;
+}
+
+.badge-warning {
+    background: var(--primary);
+    color: #000;
+}
+
+.badge-danger {
+    background: var(--danger);
+    color: #fff;
+}
+
+.historico-item {
+    display: block;
+}
+
+.historico-item summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+    flex-wrap: wrap;
+}
+
+.historico-detalhe {
+    margin-top: 8px;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+.qty-controls {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+/* Produto/fardo, dashboard, tabela mensal */
+.field {
+    flex: 1;
+    min-width: 0;
+}
+
+.field-label {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    margin-top: 6px;
+}
+
+.field input, .field select {
+    margin-top: 4px;
+}
+
+.subtitulo {
+    margin: 18px 0 6px;
+    color: var(--primary);
+}
+
+.badge-neutra {
+    background: var(--surface-light);
+    color: var(--text-muted);
+    border: 1px solid #444;
+}
+
+.produto-row {
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.produto-info {
+    line-height: 1.45;
+    min-width: 0;
+}
+
+.input-tipo {
+    width: auto;
+}
+
+nav button {
+    padding: 15px 4px;
+    font-size: 0.9rem;
+}
+
+.dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 12px;
+    margin-bottom: 15px;
+}
+
+.dash-card {
+    background: var(--surface);
+    border: 1px solid var(--primary-dark);
+    border-radius: 10px;
+    padding: 14px;
+}
+
+.dash-card h4 {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.dash-valor {
+    font-size: 1.45rem;
+    font-weight: bold;
+    color: var(--primary);
+    margin: 4px 0 2px;
+}
+
+.dash-card small {
+    color: var(--text-muted);
+    display: block;
+    margin-bottom: 8px;
+}
+
+.tabela-wrap {
+    overflow-x: auto;
+}
+
+.tabela {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+    white-space: nowrap;
+}
+
+.tabela th, .tabela td {
+    text-align: right;
+    padding: 7px 8px;
+    border-bottom: 1px solid #333;
+}
+
+.tabela th:first-child, .tabela td:first-child {
+    text-align: left;
+    text-transform: capitalize;
+}
+
+.tabela th {
+    color: var(--text-muted);
+}
