@@ -469,6 +469,10 @@ begin
     v_preco := case when p_tipo = 'atacado'
                     then v_produto.preco_atacado else v_produto.preco_varejo end;
 
+    if coalesce(v_preco, 0) <= 0 then
+        raise exception 'Produto sem preço de % cadastrado. Peça ao dono para cadastrar o preço antes de lançar.', p_tipo;
+    end if;
+
     update public.produtos
     set estoque_un = estoque_un - p_qtd
     where id = p_produto_id;
