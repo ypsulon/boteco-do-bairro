@@ -18,13 +18,38 @@
         <h1>Boteco do Bairro</h1>
         <p class="header-sub">Controle de Mesas & Estoque</p>
     </div>
+    <div id="usuario-info" class="usuario-info hidden">
+        <span id="usuario-nome"></span>
+        <button class="btn btn-primary btn-sm" onclick="sair()">Sair</button>
+    </div>
 </header>
+
+<div id="aviso-conexao" class="aviso-conexao hidden"></div>
+
+<!-- TELA DE LOGIN -->
+<div id="view-login" class="login-wrap hidden">
+    <div class="login-card">
+        <img src="logo.png" alt="Boteco do Bairro" class="login-logo">
+        <h2>Boteco do Bairro</h2>
+        <p class="login-sub">Entre com seu e-mail e senha</p>
+        <label class="field-label" for="login-email">E-mail</label>
+        <input type="email" id="login-email" autocomplete="username" placeholder="seu@email.com">
+        <label class="field-label" for="login-senha">Senha</label>
+        <input type="password" id="login-senha" autocomplete="current-password" placeholder="Sua senha"
+               onkeydown="if (event.key === 'Enter') entrar()">
+        <p id="login-erro" class="login-erro hidden"></p>
+        <button class="btn btn-primary full-width" id="login-btn" onclick="entrar()">Entrar</button>
+        <p class="login-ajuda">Acesso só para a equipe. Esqueceu a senha? Fale com um dos donos.</p>
+    </div>
+</div>
+
+<div id="app" class="hidden">
 
 <!-- TELA 1: MESAS -->
 <div id="view-mesas" class="container">
     <div class="section-header">
         <h2>Mesas</h2>
-        <button class="btn btn-primary btn-sm" onclick="adicionarMesa()">+ Nova Mesa</button>
+        <button class="btn btn-primary btn-sm" id="btn-nova-mesa" onclick="adicionarMesa()">+ Nova Mesa</button>
     </div>
     <div id="mesas-container" class="mesas-grid"></div>
 </div>
@@ -216,7 +241,7 @@
             <div id="mesa-itens-lista"></div>
         </div>
 
-        <div class="modal-section">
+        <div class="modal-section" id="secao-fechamento">
             <h4>Fechamento</h4>
             <label class="check-row">
                 <input type="checkbox" id="fechar-taxa" onchange="renderResumoFechamento()">
@@ -235,20 +260,25 @@
             <div id="fechar-resumo" class="resumo"></div>
         </div>
 
+        <p id="aviso-fechamento-garcom" class="aviso-garcom hidden">🔒 Fechamento e desconto são com o dono. Chame um dos donos para fechar esta conta.</p>
         <div class="modal-footer">
             <h3>Total: <span id="mesa-total" class="text-primary">R$ 0,00</span></h3>
-            <button class="btn btn-success" onclick="fecharConta()">Fechar Conta</button>
+            <button class="btn btn-success" id="btn-fechar-conta" onclick="fecharConta()">Fechar Conta</button>
         </div>
     </div>
 </div>
 
-<nav>
+</div><!-- /#app -->
+
+<nav id="nav-principal" class="hidden">
     <button id="tab-mesas" class="active" onclick="mudarAba('mesas')">🪑 Mesas</button>
     <button id="tab-inventario" onclick="mudarAba('inventario')">📦 Estoque</button>
     <button id="tab-historico" onclick="mudarAba('historico')">🧾 Caixa</button>
     <button id="tab-dashboard" onclick="mudarAba('dashboard')">📊 Dashboard</button>
 </nav>
 
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

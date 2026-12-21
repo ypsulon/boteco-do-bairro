@@ -463,3 +463,82 @@ nav button {
 .tabela th {
     color: var(--text-muted);
 }
+
+/* Login, usuário e aviso de conexão */
+.usuario-info {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    text-align: right;
+}
+
+.usuario-info strong { color: var(--primary); }
+
+.aviso-conexao {
+    background: #3a2a08;
+    color: #ffd97a;
+    text-align: center;
+    padding: 10px 16px;
+    font-size: 0.9rem;
+    font-weight: bold;
+}
+
+.login-wrap {
+    min-height: calc(100vh - 90px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.login-card {
+    background: var(--surface);
+    border: 1px solid var(--primary-dark);
+    border-radius: 14px;
+    padding: 28px 24px;
+    width: 100%;
+    max-width: 380px;
+    text-align: center;
+}
+
+.login-logo {
+    width: 120px;
+    height: 120px;
+    border-radius: 50%;
+    object-fit: cover;
+    margin-bottom: 10px;
+}
+
+.login-sub { color: var(--text-muted); margin: 4px 0 14px; }
+.login-card .field-label { text-align: left; }
+
+.login-erro {
+    background: #3a1414;
+    color: #ff9d9d;
+    border-radius: 6px;
+    padding: 10px;
+    margin: 10px 0;
+    font-size: 0.9rem;
+}
+
+.login-ajuda {
+    color: var(--text-muted);
+    font-size: 0.82rem;
+    margin-top: 14px;
+}
+
+.aviso-garcom {
+    background: var(--surface-light);
+    border: 1px solid var(--primary-dark);
+    color: var(--text-muted);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 16px;
+    font-size: 0.92rem;
+    text-align: center;
+}
+
+button:disabled { opacity: 0.55; cursor: wait; }

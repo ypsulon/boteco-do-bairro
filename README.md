@@ -1,6 +1,6 @@
 # Boteco do Bairro — Gestão de Bar & Comandas
 
-Aplicação Web (PWA) leve e offline para controle de mesas, comandas, estoque, caixa, despesas, lucro e dashboard do Boteco do Bairro. Visual nas cores da logo: preto, dourado e creme.
+Aplicação Web (PWA) **online e multiusuário** para controle de mesas, comandas, estoque, caixa, despesas, lucro e dashboard do Boteco do Bairro, com login individual e sincronização em tempo real entre celulares. Visual nas cores da logo: preto, dourado e creme.
 
 ## Funcionalidades
 
@@ -29,18 +29,27 @@ Aplicação Web (PWA) leve e offline para controle de mesas, comandas, estoque, 
 - Receita e lucro líquido de hoje, semana e mês; mesas abertas e valor em aberto; alertas de estoque; top 5 produtos do mês.
 - **Tabela mensal** dos últimos 12 meses: receita, custo, despesas e lucro líquido.
 
+### Login e papéis (dono x garçom)
+- **Login individual** por e-mail + senha para cada pessoa; sem login, nada do app aparece. Cadastro público desligado: usuários são criados manualmente no painel do Supabase (ver `supabase/README.md` no repositório).
+- **Dono (2 pessoas):** acesso total — Mesas, Estoque (com custo/margem), Caixa, Dashboard, fechar conta, desconto, cancelar item, entrada de fardo e fechamento do dia.
+- **Garçom:** só **Mesas** — abre comanda, nome do cliente, adiciona item varejo/atacado e vê o total. Não vê custo, margem, lucro, despesas nem histórico; não cancela item nem fecha conta (a tela mostra "fechamento com o dono").
+- A proteção é **no servidor** (RLS + funções RPC no Supabase), não só na tela: mesmo chamando a API por fora, o garçom não lê custo nem financeiro. Preço/custo do item vêm do cadastro, nunca do celular. Ações importantes ficam em **auditoria** (quem fez, o quê, quando).
+- **Tempo real:** mesa aberta, item lançado e estoque baixado aparecem nos outros celulares em segundos.
+
 ### Geral
-- Validações: preço aceita `16,50` ou `16.50`, quantidades inteiras, sem produto duplicado, textos escapados.
-- Dados antigos são migrados automaticamente (custo 0, atacado = varejo, 1 un/fardo, mínimo 2 caixas).
-- Persistência automática no navegador (`localStorage`), funciona offline como PWA instalável.
+- Validações: preço aceita `16,50` ou `16.50`, quantidades inteiras, sem produto duplicado, textos escapados. Erros do servidor (estoque insuficiente, sem permissão) aparecem em português.
+- **Dados online e compartilhados** no Supabase (não mais no aparelho): todos veem as mesmas mesas/estoque/caixa. O app abre offline (PWA instalável), mas carregar/salvar dados exige internet — um aviso aparece quando está sem conexão.
+- Excluir produto = inativar: sai das listas, histórico e auditoria são mantidos.
 
 ## Arquivos do Projeto
-- `index.html`: Interface (Mesas, Estoque, Caixa, Dashboard e Modal de Comanda).
+- `index.html`: Interface (Login, Mesas, Estoque, Caixa, Dashboard e Modal de Comanda).
 - `style.css`: Tema preto/dourado/creme da logo, responsivo (celular, tablet e desktop).
-- `app.js`: Lógica completa com persistência no navegador (`localStorage`).
+- `config.js`: **URL do projeto Supabase e publishable key** — é aqui que troca se o projeto mudar. A publishable key é pública por design; a `service_role` **nunca** vai neste arquivo nem no repositório.
+- `app.js`: Lógica completa falando com o Supabase (Auth, tabelas, RPCs e realtime) via `supabase-js` v2 (UMD, CDN jsdelivr — sem etapa de build, combina com o PWA).
 - `logo.png`, `manifest.json`, `icon-192.png`/`icon-512.png`: Logo e configuração para instalação na tela inicial do celular (Android/iOS).
-- `sw.js`: Service Worker para funcionamento offline (PWA), rede primeiro para atualizações chegarem.
+- `sw.js`: Service Worker do shell offline (PWA). Nunca cacheia chamadas à API do Supabase; dados são sempre online.
 
 ## Como usar
-1. **Localmente:** Basta abrir o arquivo `index.html` em qualquer navegador (Chrome, Edge, Safari).
-2. **Como App Instalável (PWA):** Suba esta pasta gratuitamente no **GitHub Pages**, **Vercel** ou **Netlify**. Depois, abra o link no celular e clique em **"Adicionar à tela inicial"**.
+1. **Online:** https://ypsulon.github.io/bar666/ — abra no celular, faça login com seu e-mail/senha e, para instalar, menu do Chrome → **"Adicionar à tela inicial" / "Instalar app"**.
+2. **Usuários novos:** criados manualmente no painel do Supabase (Authentication → Users), nascem como garçom; dono promove pelo SQL do `supabase/README.md`.
+3. **Trocar de projeto Supabase:** edite `config.js` (URL + publishable key) e aplique o `supabase/schema.sql` no projeto novo.

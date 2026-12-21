@@ -1,15 +1,38 @@
-// ===== Estado (carrega do LocalStorage com proteção contra dado corrompido) =====
-function carregar(chave, padrao) {
-    try {
-        const bruto = localStorage.getItem(chave);
-        if (!bruto) return padrao;
-        const valor = JSON.parse(bruto);
-        return Array.isArray(valor) ? valor : padrao;
-    } catch {
-        return padrao;
+// ===== Boteco do Bairro — app online (Supabase) =====
+// Dados compartilhados em tempo real; login individual por pessoa.
+// Papéis: dono (tudo) e garçom (mesas/comandas, sem financeiro).
+// A segurança de verdade está no servidor (RLS + RPCs); aqui a tela
+// só reflete o papel. Configuração em config.js.
+
+const CONFIG = (typeof window !== 'undefined' && window.BOTECO_CONFIG) || {};
+let sb = null;
+try {
+    if (typeof window !== 'undefined' && window.supabase && CONFIG.SUPABASE_URL) {
+        sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_PUBLISHABLE_KEY);
     }
+} catch (e) {
+    sb = null;
 }
 
+// ===== Estado em memória (espelho do banco) =====
+let usuario = null;      // { id, email }
+let perfil = null;       // { nome, papel: 'dono'|'garcom', ativo }
+let estoque = [];        // produtos (dono: com custo; garçom: view sem custo)
+let mesas = [];          // { id, numero, cliente, status, itens: [...] }
+let historico = [];      // vendas (só dono)
+let despesas = [];       // só dono
+let movimentos = [];     // caixa_movimentos (só dono)
+let fechamentos = [];    // só dono
+let mesaAtualIndex = null;
+let editandoProdutoId = null;
+let abaAtual = 'mesas';
+let canalRealtime = null;
+let recarregarTimer = null;
+let clienteTimer = null;
+
+const ehDono = () => !!perfil && perfil.papel === 'dono';
+
+// ===== Utilidades =====
 function numero(valor, padrao = 0) {
     const n = Number(valor);
     return Number.isFinite(n) ? n : padrao;
@@ -18,69 +41,6 @@ function numero(valor, padrao = 0) {
 function inteiro(valor, padrao = 0) {
     const n = Number(valor);
     return Number.isInteger(n) ? n : padrao;
-}
-
-// Migração de produtos antigos: custo 0, atacado = varejo, 1 un/fardo, mínimo 2 caixas
-function normalizarProduto(p) {
-    const preco = Math.max(0, numero(p.preco));
-    return {
-        id: p.id ?? novoId(),
-        nome: String(p.nome ?? ''),
-        preco,
-        precoAtacado: p.precoAtacado === undefined ? preco : Math.max(0, numero(p.precoAtacado, preco)),
-        custo: Math.max(0, numero(p.custo)),
-        unFardo: Math.max(1, inteiro(p.unFardo, 1)),
-        minimoCaixas: Math.max(0, inteiro(p.minimoCaixas, 2)),
-        qtd: Math.max(0, inteiro(p.qtd))
-    };
-}
-
-function normalizarItem(item) {
-    return {
-        id: item.id,
-        nome: String(item.nome ?? ''),
-        preco: Math.max(0, numero(item.preco)),
-        custo: Math.max(0, numero(item.custo)),
-        tipo: item.tipo === 'atacado' ? 'atacado' : 'varejo',
-        qtd: Math.max(0, inteiro(item.qtd))
-    };
-}
-
-let estoque = carregar('bar_estoque', [
-    { id: 1, nome: 'Cerveja Heineken 600ml', preco: 16.00, qtd: 50 },
-    { id: 2, nome: 'Porção de Batata Frita', preco: 28.00, qtd: 20 },
-    { id: 3, nome: 'Refrigerante Lata', preco: 6.00, qtd: 40 }
-]).map(normalizarProduto);
-
-let mesas = carregar('bar_mesas', Array.from({ length: 8 }, (_, i) => ({
-    numero: i + 1,
-    cliente: '',
-    itens: []
-}))).map(mesa => ({
-    numero: inteiro(mesa.numero, 1),
-    cliente: String(mesa.cliente ?? ''),
-    itens: Array.isArray(mesa.itens) ? mesa.itens.map(normalizarItem) : []
-}));
-
-let historico = carregar('bar_historico', []);
-let despesas = carregar('bar_despesas', []);
-let movimentos = carregar('bar_movimentos_caixa', []);
-let fechamentos = carregar('bar_fechamentos', []);
-
-let mesaAtualIndex = null;
-let editandoProdutoId = null;
-
-function novoId() {
-    return Date.now() * 1000 + Math.floor(Math.random() * 1000);
-}
-
-function salvarDados() {
-    localStorage.setItem('bar_estoque', JSON.stringify(estoque));
-    localStorage.setItem('bar_mesas', JSON.stringify(mesas));
-    localStorage.setItem('bar_historico', JSON.stringify(historico));
-    localStorage.setItem('bar_despesas', JSON.stringify(despesas));
-    localStorage.setItem('bar_movimentos_caixa', JSON.stringify(movimentos));
-    localStorage.setItem('bar_fechamentos', JSON.stringify(fechamentos));
 }
 
 function formatarMoeda(valor) {
@@ -95,7 +55,6 @@ function formatarPercentual(valor) {
 function parseMoeda(texto) {
     if (typeof texto !== 'string') return NaN;
     const bruto = texto.trim();
-    // Com vírgula, ponto é milhar (1.234,56). Sem vírgula, ponto é decimal (16.50).
     const limpo = bruto.includes(',')
         ? bruto.replace(/\./g, '').replace(',', '.')
         : bruto;
@@ -109,7 +68,34 @@ function escaparHtml(texto) {
     }[c]));
 }
 
-// ===== Datas (sempre no fuso local, chave YYYY-MM-DD) =====
+function traduzirErro(erro) {
+    const msg = String((erro && erro.message) || erro || 'Erro desconhecido.');
+    if (/failed to fetch|network|load failed/i.test(msg)) {
+        return 'Sem conexão com o servidor. Confira a internet e tente de novo.';
+    }
+    if (/duplicate key|produtos_nome_unico/i.test(msg)) {
+        return 'Já existe um produto ativo com esse nome. Edite o existente em vez de duplicar.';
+    }
+    if (/row-level security|permission denied|not authorized/i.test(msg)) {
+        return 'Seu usuário não tem permissão para isso. Fale com um dos donos.';
+    }
+    if (/foreign key/i.test(msg)) {
+        return 'Este registro está ligado a outros dados e não pode ser excluído.';
+    }
+    if (/invalid login credentials/i.test(msg)) {
+        return 'E-mail ou senha incorretos.';
+    }
+    if (/email not confirmed/i.test(msg)) {
+        return 'E-mail ainda não confirmado. Fale com um dos donos.';
+    }
+    return msg;
+}
+
+function mostrarErro(erro) {
+    alert(traduzirErro(erro));
+}
+
+// ===== Datas (fuso local, chave YYYY-MM-DD) =====
 function chaveData(data) {
     const d = data instanceof Date ? data : new Date(data);
     if (Number.isNaN(d.getTime())) return '';
@@ -118,9 +104,7 @@ function chaveData(data) {
     return `${d.getFullYear()}-${mes}-${dia}`;
 }
 
-function hojeChave() {
-    return chaveData(new Date());
-}
+function hojeChave() { return chaveData(new Date()); }
 
 function dataDaChave(chave) {
     const [ano, mes, dia] = String(chave).split('-').map(Number);
@@ -128,8 +112,7 @@ function dataDaChave(chave) {
 }
 
 function formatarDataChave(chave) {
-    if (!chave) return '';
-    return dataDaChave(chave).toLocaleDateString('pt-BR');
+    return chave ? dataDaChave(chave).toLocaleDateString('pt-BR') : '';
 }
 
 function periodoHoje() {
@@ -158,9 +141,8 @@ function dentroDoPeriodo(chave, inicio, fim) {
     return true;
 }
 
-// ===== Cálculos financeiros =====
+// ===== Cálculos =====
 function custoVenda(venda) {
-    if (venda.custoTotal !== undefined) return numero(venda.custoTotal);
     return (venda.itens || []).reduce((acc, item) => acc + numero(item.custo) * inteiro(item.qtd), 0);
 }
 
@@ -172,20 +154,12 @@ function resumoPeriodo(inicio, fim) {
         .filter(d => dentroDoPeriodo(d.data, inicio, fim))
         .reduce((acc, d) => acc + numero(d.valor), 0);
     const bruto = receita - custo;
-    return {
-        vendas: vendas.length,
-        receita,
-        custo,
-        despesas: totalDespesas,
-        bruto,
-        liquido: bruto - totalDespesas
-    };
+    return { vendas: vendas.length, receita, custo, despesas: totalDespesas, bruto, liquido: bruto - totalDespesas };
 }
 
 function margem(precoVenda, custo) {
     const valor = precoVenda - custo;
-    const percentual = precoVenda > 0 ? (valor / precoVenda) * 100 : 0;
-    return { valor, percentual };
+    return { valor, percentual: precoVenda > 0 ? (valor / precoVenda) * 100 : 0 };
 }
 
 function textoCaixas(prod) {
@@ -200,8 +174,326 @@ function emAlerta(prod) {
     return prod.qtd <= prod.minimoCaixas * prod.unFardo;
 }
 
+// ===== Mapeamento banco -> tela =====
+function mapearProduto(p) {
+    return {
+        id: p.id,
+        nome: String(p.nome ?? ''),
+        custo: numero(p.custo), // garçom: view não traz custo -> 0, nunca exibido
+        preco: numero(p.preco_varejo),
+        precoAtacado: numero(p.preco_atacado),
+        unFardo: Math.max(1, inteiro(p.un_por_fardo, 1)),
+        minimoCaixas: Math.max(0, inteiro(p.estoque_min_caixas, 2)),
+        qtd: Math.max(0, inteiro(p.estoque_un))
+    };
+}
+
+const ROTULOS_MOVIMENTO = {
+    suprimento: 'Suprimento',
+    sangria: 'Sangria',
+    retirada: 'Retirada',
+    outra_entrada: 'Outra entrada',
+    outra_saida: 'Outra saída'
+};
+const TIPOS_MOVIMENTO = Object.fromEntries(
+    Object.entries(ROTULOS_MOVIMENTO).map(([db, rotulo]) => [rotulo, db]));
+
+// ===== Carga de dados =====
+async function consultar(promessa) {
+    const { data, error } = await promessa;
+    if (error) throw error;
+    return data || [];
+}
+
+async function carregarDados() {
+    if (!sb || !perfil) return;
+    const dono = ehDono();
+
+    const [produtos, mesasDb, itensDb] = await Promise.all([
+        consultar(sb.from(dono ? 'produtos' : 'produtos_garcom')
+            .select('*').order('nome')),
+        consultar(sb.from('mesas').select('*').order('numero')),
+        consultar(sb.from(dono ? 'comanda_itens' : 'comanda_itens_garcom')
+            .select('*').is('cancelado_em', null).order('criado_em'))
+    ]);
+
+    estoque = produtos
+        .filter(p => p.ativo !== false)
+        .map(mapearProduto);
+    const nomeProduto = id => (estoque.find(p => p.id === id) || {}).nome || 'Produto';
+
+    // Agrupa linhas iguais (produto+tipo+preço+custo) para exibição;
+    // guarda os ids das linhas para cancelar pelo servidor.
+    const itensPorMesa = {};
+    itensDb.forEach(i => {
+        const lista = itensPorMesa[i.mesa_id] || (itensPorMesa[i.mesa_id] = []);
+        const preco = numero(i.preco_unit);
+        const custo = numero(i.custo_unit);
+        const grupo = lista.find(g =>
+            g.id === i.produto_id && g.tipo === i.tipo && g.preco === preco && g.custo === custo);
+        if (grupo) {
+            grupo.qtd += inteiro(i.qtd);
+            grupo.linhas.push({ rowId: i.id, qtd: inteiro(i.qtd) });
+        } else {
+            lista.push({
+                id: i.produto_id,
+                nome: nomeProduto(i.produto_id),
+                preco,
+                custo,
+                tipo: i.tipo === 'atacado' ? 'atacado' : 'varejo',
+                qtd: inteiro(i.qtd),
+                linhas: [{ rowId: i.id, qtd: inteiro(i.qtd) }]
+            });
+        }
+    });
+
+    mesas = mesasDb.map(m => ({
+        id: m.id,
+        numero: inteiro(m.numero, 1),
+        cliente: String(m.cliente ?? ''),
+        status: m.status,
+        itens: itensPorMesa[m.id] || []
+    }));
+
+    if (!dono) {
+        historico = []; despesas = []; movimentos = []; fechamentos = [];
+        return;
+    }
+
+    const [vendas, vendaItens, despesasDb, movimentosDb, fechamentosDb] = await Promise.all([
+        consultar(sb.from('vendas').select('*').order('criado_em', { ascending: false }).limit(5000)),
+        consultar(sb.from('venda_itens').select('*').limit(20000)),
+        consultar(sb.from('despesas').select('*').order('data', { ascending: false })),
+        consultar(sb.from('caixa_movimentos').select('*').order('data', { ascending: false })),
+        consultar(sb.from('fechamentos').select('*').order('data', { ascending: false }))
+    ]);
+
+    const itensPorVenda = {};
+    vendaItens.forEach(i => {
+        (itensPorVenda[i.venda_id] || (itensPorVenda[i.venda_id] = [])).push({
+            nome: i.nome,
+            qtd: inteiro(i.qtd),
+            preco: numero(i.preco_unit),
+            custo: numero(i.custo_unit),
+            tipo: i.tipo
+        });
+    });
+
+    historico = vendas.map(v => ({
+        id: v.id,
+        data: v.criado_em,
+        mesa: v.mesa_numero,
+        cliente: v.cliente || '',
+        itens: itensPorVenda[v.id] || [],
+        subtotal: numero(v.subtotal),
+        taxa: numero(v.taxa),
+        desconto: numero(v.desconto),
+        total: numero(v.total),
+        pagamento: v.pagamento
+    }));
+
+    despesas = despesasDb.map(d => ({
+        id: d.id, data: d.data, categoria: d.categoria,
+        descricao: d.descricao, valor: numero(d.valor)
+    }));
+
+    movimentos = movimentosDb.map(m => ({
+        id: m.id, data: m.data,
+        tipo: ROTULOS_MOVIMENTO[m.tipo] || m.tipo,
+        descricao: m.descricao || '', valor: numero(m.valor)
+    }));
+
+    fechamentos = fechamentosDb.map(f => ({
+        id: f.id,
+        data: f.data,
+        esperadoDinheiro: numero(f.esperado_dinheiro),
+        contado: numero(f.contado),
+        diferenca: numero(f.diferenca),
+        porPagamento: f.por_pagamento || {},
+        estoqueFoto: (f.foto_estoque || []).map(p => ({
+            nome: p.nome, qtd: inteiro(p.estoque_un), unFardo: inteiro(p.un_por_fardo, 1)
+        }))
+    }));
+}
+
+// Recarrega e redesenha preservando o que está sendo digitado no modal.
+async function atualizarTela() {
+    const camposModal = {};
+    ['mesa-cliente', 'select-produto', 'pedido-tipo', 'pedido-qtd',
+     'fechar-taxa', 'fechar-desconto', 'fechar-pagamento'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) camposModal[id] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+    const clienteFocado = document.activeElement &&
+        document.activeElement.id === 'mesa-cliente';
+    const mesaAbertaId = mesaAtualIndex !== null && mesas[mesaAtualIndex]
+        ? mesas[mesaAtualIndex].id : null;
+
+    await carregarDados();
+
+    if (mesaAbertaId) {
+        const idx = mesas.findIndex(m => m.id === mesaAbertaId);
+        mesaAtualIndex = idx >= 0 ? idx : null;
+        if (mesaAtualIndex === null) {
+            document.getElementById('modal-mesa').classList.add('hidden');
+        }
+    }
+
+    renderMesas();
+    if (abaAtual === 'inventario' && ehDono()) renderInventario();
+    if (abaAtual === 'historico' && ehDono()) renderHistorico();
+    if (abaAtual === 'dashboard' && ehDono()) renderDashboard();
+
+    if (mesaAtualIndex !== null &&
+        !document.getElementById('modal-mesa').classList.contains('hidden')) {
+        preencherSelectProdutos();
+        renderItensMesa();
+        // Restaura campos do formulário (não atropela digitação)
+        Object.entries(camposModal).forEach(([id, valor]) => {
+            if (id === 'mesa-cliente' && !clienteFocado) return;
+            const el = document.getElementById(id);
+            if (!el) return;
+            if (el.type === 'checkbox') el.checked = !!valor;
+            else if (valor !== undefined && valor !== '') el.value = valor;
+        });
+        if (!clienteFocado) {
+            document.getElementById('mesa-cliente').value = mesas[mesaAtualIndex].cliente;
+        }
+        renderResumoFechamento();
+    }
+}
+
+function agendarAtualizacao() {
+    clearTimeout(recarregarTimer);
+    recarregarTimer = setTimeout(() => {
+        atualizarTela().catch(() => {});
+    }, 350);
+}
+
+// ===== Realtime =====
+function assinarRealtime() {
+    if (!sb || canalRealtime) return;
+    canalRealtime = sb.channel('boteco-mudancas');
+    canalRealtime.on('postgres_changes',
+        { event: '*', schema: 'public', table: 'mesas' }, agendarAtualizacao);
+    if (ehDono()) {
+        canalRealtime.on('postgres_changes',
+            { event: '*', schema: 'public', table: 'comanda_itens' }, agendarAtualizacao);
+        canalRealtime.on('postgres_changes',
+            { event: '*', schema: 'public', table: 'produtos' }, agendarAtualizacao);
+    }
+    canalRealtime.subscribe();
+}
+
+function cancelarRealtime() {
+    if (sb && canalRealtime) sb.removeChannel(canalRealtime);
+    canalRealtime = null;
+}
+
+// ===== Login / sessão / papéis =====
+function mostrarLogin(mensagem) {
+    document.getElementById('view-login').classList.remove('hidden');
+    document.getElementById('app').classList.add('hidden');
+    document.getElementById('nav-principal').classList.add('hidden');
+    document.getElementById('usuario-info').classList.add('hidden');
+    const erro = document.getElementById('login-erro');
+    if (mensagem) {
+        erro.textContent = mensagem;
+        erro.classList.remove('hidden');
+    } else {
+        erro.classList.add('hidden');
+    }
+}
+
+function aplicarPapelNaTela() {
+    const dono = ehDono();
+    document.getElementById('usuario-nome').innerHTML =
+        `${escaparHtml(perfil.nome || usuario.email)} • <strong>${dono ? 'Dono' : 'Garçom'}</strong>`;
+    document.getElementById('usuario-info').classList.remove('hidden');
+    ['tab-inventario', 'tab-historico', 'tab-dashboard'].forEach(id =>
+        document.getElementById(id).classList.toggle('hidden', !dono));
+    document.getElementById('btn-nova-mesa').classList.toggle('hidden', !dono);
+    document.getElementById('secao-fechamento').classList.toggle('hidden', !dono);
+    document.getElementById('btn-fechar-conta').classList.toggle('hidden', !dono);
+    document.getElementById('aviso-fechamento-garcom').classList.toggle('hidden', dono);
+    if (!dono && abaAtual !== 'mesas') abaAtual = 'mesas';
+}
+
+async function entrar() {
+    if (!sb) {
+        mostrarLogin('Não foi possível carregar o sistema. Confira a internet e recarregue a página.');
+        return;
+    }
+    const email = document.getElementById('login-email').value.trim();
+    const senha = document.getElementById('login-senha').value;
+    if (!email || !senha) {
+        mostrarLogin('Informe e-mail e senha.');
+        return;
+    }
+    const btn = document.getElementById('login-btn');
+    btn.disabled = true;
+    btn.textContent = 'Entrando...';
+    try {
+        const { error } = await sb.auth.signInWithPassword({ email, password: senha });
+        if (error) throw error;
+        // onAuthStateChange cuida do resto
+    } catch (e) {
+        mostrarLogin(traduzirErro(e));
+    } finally {
+        btn.disabled = false;
+        btn.textContent = 'Entrar';
+    }
+}
+
+async function sair() {
+    cancelarRealtime();
+    if (sb) await sb.auth.signOut().catch(() => {});
+    usuario = null;
+    perfil = null;
+    mesaAtualIndex = null;
+    document.getElementById('modal-mesa').classList.add('hidden');
+    mostrarLogin();
+}
+
+async function aoMudarSessao(session) {
+    if (!session || !session.user) {
+        usuario = null;
+        perfil = null;
+        cancelarRealtime();
+        mostrarLogin();
+        return;
+    }
+    usuario = { id: session.user.id, email: session.user.email || '' };
+    try {
+        const { data, error } = await sb.from('perfis')
+            .select('nome, papel, ativo').eq('id', usuario.id).single();
+        if (error) throw error;
+        if (!data || !data.ativo) {
+            await sb.auth.signOut().catch(() => {});
+            mostrarLogin('Seu acesso está desativado. Fale com um dos donos.');
+            return;
+        }
+        perfil = data;
+        document.getElementById('view-login').classList.add('hidden');
+        document.getElementById('app').classList.remove('hidden');
+        document.getElementById('nav-principal').classList.remove('hidden');
+        aplicarPapelNaTela();
+        mudarAba(ehDono() ? abaAtual : 'mesas');
+        await carregarDados();
+        renderMesas();
+        if (abaAtual === 'inventario' && ehDono()) renderInventario();
+        if (abaAtual === 'historico' && ehDono()) renderHistorico();
+        if (abaAtual === 'dashboard' && ehDono()) renderDashboard();
+        assinarRealtime();
+    } catch (e) {
+        mostrarLogin(traduzirErro(e));
+    }
+}
+
 // ===== Navegação =====
 function mudarAba(aba) {
+    if (!ehDono() && aba !== 'mesas') aba = 'mesas';
+    abaAtual = aba;
     ['mesas', 'inventario', 'historico', 'dashboard'].forEach(nome => {
         document.getElementById('view-' + nome).classList.toggle('hidden', aba !== nome);
         document.getElementById('tab-' + nome).classList.toggle('active', aba === nome);
@@ -212,13 +504,14 @@ function mudarAba(aba) {
     if (aba === 'dashboard') renderDashboard();
 }
 
-// ===== Mesas =====
+// ===== Mesas e comanda =====
 function totalMesa(mesa) {
     return mesa.itens.reduce((acc, item) => acc + (item.preco * item.qtd), 0);
 }
 
 function renderMesas() {
     const container = document.getElementById('mesas-container');
+    if (!container) return;
     container.innerHTML = '';
 
     mesas.forEach((mesa, index) => {
@@ -239,27 +532,35 @@ function renderMesas() {
     });
 }
 
-function adicionarMesa() {
+async function adicionarMesa() {
+    if (!ehDono()) return;
     const proximoNumero = mesas.length > 0 ? Math.max(...mesas.map(m => m.numero)) + 1 : 1;
-    mesas.push({ numero: proximoNumero, cliente: '', itens: [] });
-    salvarDados();
-    renderMesas();
+    try {
+        const { error } = await sb.from('mesas').insert({ numero: proximoNumero });
+        if (error) throw error;
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
-// ===== Modal da comanda =====
-function abrirModalMesa(index) {
-    mesaAtualIndex = index;
-    const mesa = mesas[index];
-    document.getElementById('modal-titulo').innerText = `Mesa ${mesa.numero}`;
-    document.getElementById('mesa-cliente').value = mesa.cliente;
-
+function preencherSelectProdutos() {
     const select = document.getElementById('select-produto');
+    const selecionado = select.value;
     select.innerHTML = estoque.length === 0
         ? '<option value="">Nenhum produto cadastrado</option>'
         : estoque.map(p =>
             `<option value="${p.id}" ${p.qtd <= 0 ? 'disabled' : ''}>${escaparHtml(p.nome)} — varejo ${formatarMoeda(p.preco)} / atacado ${formatarMoeda(p.precoAtacado)} (Disp: ${p.qtd} un)${p.qtd <= 0 ? ' — ESGOTADO' : ''}</option>`
         ).join('');
+    if (selecionado && estoque.some(p => p.id === selecionado)) select.value = selecionado;
+}
 
+function abrirModalMesa(index) {
+    mesaAtualIndex = index;
+    const mesa = mesas[index];
+    document.getElementById('modal-titulo').innerText = `Mesa ${mesa.numero}`;
+    document.getElementById('mesa-cliente').value = mesa.cliente;
+    preencherSelectProdutos();
     renderItensMesa();
     document.getElementById('modal-mesa').classList.remove('hidden');
 }
@@ -272,74 +573,74 @@ function fecharModal() {
 
 function atualizarCliente() {
     if (mesaAtualIndex === null) return;
-    mesas[mesaAtualIndex].cliente = document.getElementById('mesa-cliente').value.trim();
-    salvarDados();
+    const mesa = mesas[mesaAtualIndex];
+    const nome = document.getElementById('mesa-cliente').value.trim();
+    mesa.cliente = nome;
+    clearTimeout(clienteTimer);
+    clienteTimer = setTimeout(async () => {
+        try {
+            const { error } = await sb.rpc('definir_cliente_mesa',
+                { p_mesa_id: mesa.id, p_cliente: nome });
+            if (error) throw error;
+            renderMesas();
+        } catch (e) {
+            mostrarErro(e);
+        }
+    }, 600);
 }
 
-function adicionarItemMesa() {
+async function adicionarItemMesa() {
     if (mesaAtualIndex === null) return;
-    const prodId = Number(document.getElementById('select-produto').value);
+    const mesa = mesas[mesaAtualIndex];
+    const prodId = document.getElementById('select-produto').value;
     const tipo = document.getElementById('pedido-tipo').value === 'atacado' ? 'atacado' : 'varejo';
     const qtd = Number(document.getElementById('pedido-qtd').value);
     if (!prodId || !Number.isInteger(qtd) || qtd < 1) {
         alert('Informe uma quantidade válida (número inteiro a partir de 1).');
         return;
     }
-
-    const produtoEstoque = estoque.find(p => p.id === prodId);
-    if (!produtoEstoque || produtoEstoque.qtd < qtd) {
-        alert('Quantidade insuficiente no estoque!');
-        return;
-    }
-
-    produtoEstoque.qtd -= qtd;
-
-    const preco = tipo === 'atacado' ? produtoEstoque.precoAtacado : produtoEstoque.preco;
-    const mesa = mesas[mesaAtualIndex];
-    const itemExistente = mesa.itens.find(i =>
-        i.id === prodId && i.tipo === tipo && i.preco === preco && i.custo === produtoEstoque.custo);
-    if (itemExistente) {
-        itemExistente.qtd += qtd;
-    } else {
-        mesa.itens.push({
-            id: prodId,
-            nome: produtoEstoque.nome,
-            preco,
-            custo: produtoEstoque.custo,
-            tipo,
-            qtd
+    try {
+        const { error } = await sb.rpc('adicionar_item', {
+            p_mesa_id: mesa.id, p_produto_id: prodId, p_qtd: qtd, p_tipo: tipo
         });
+        if (error) throw error;
+        document.getElementById('pedido-qtd').value = '1';
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
     }
-
-    salvarDados();
-    abrirModalMesa(mesaAtualIndex);
 }
 
-function alterarQtdItemMesa(itemIndex, delta) {
-    if (mesaAtualIndex === null) return;
+// Só dono: "+" lança mais 1 via RPC; "−" cancela a última linha lançada
+// (devolve ao estoque e fica na auditoria). Linha com qtd > 1 cancela inteira.
+async function alterarQtdItemMesa(itemIndex, delta) {
+    if (mesaAtualIndex === null || !ehDono()) return;
     const mesa = mesas[mesaAtualIndex];
     const item = mesa.itens[itemIndex];
     if (!item) return;
-    const produtoEstoque = estoque.find(p => p.id === item.id);
-
-    if (delta > 0) {
-        if (!produtoEstoque || produtoEstoque.qtd < 1) {
-            alert('Sem estoque disponível!');
-            return;
+    try {
+        if (delta > 0) {
+            const { error } = await sb.rpc('adicionar_item', {
+                p_mesa_id: mesa.id, p_produto_id: item.id, p_qtd: 1, p_tipo: item.tipo
+            });
+            if (error) throw error;
+        } else {
+            const linha = item.linhas[item.linhas.length - 1];
+            if (linha.qtd > 1 && !confirm(
+                `Cancelar a linha inteira de ${linha.qtd}x ${item.nome}? O estoque volta e fica registrado.`)) {
+                return;
+            }
+            const { error } = await sb.rpc('cancelar_item', { p_item_id: linha.rowId });
+            if (error) throw error;
         }
-        item.qtd += 1;
-        produtoEstoque.qtd -= 1;
-    } else {
-        item.qtd -= 1;
-        if (produtoEstoque) produtoEstoque.qtd += 1;
-        if (item.qtd <= 0) mesa.itens.splice(itemIndex, 1);
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
     }
-
-    salvarDados();
-    abrirModalMesa(mesaAtualIndex);
 }
 
 function renderItensMesa() {
+    if (mesaAtualIndex === null) return;
     const mesa = mesas[mesaAtualIndex];
     const lista = document.getElementById('mesa-itens-lista');
     lista.innerHTML = '';
@@ -350,6 +651,12 @@ function renderItensMesa() {
 
     mesa.itens.forEach((item, index) => {
         const subtotal = item.preco * item.qtd;
+        const controles = ehDono() ? `
+                <div class="qty-controls">
+                    <button class="btn btn-danger btn-sm" title="Cancelar última linha lançada" onclick="alterarQtdItemMesa(${index}, -1)">-</button>
+                    <span>${item.qtd}</span>
+                    <button class="btn btn-success btn-sm" onclick="alterarQtdItemMesa(${index}, 1)">+</button>
+                </div>` : `<div class="qty-controls"><span>${item.qtd} un</span></div>`;
         lista.innerHTML += `
             <div class="item-row">
                 <div>
@@ -357,11 +664,7 @@ function renderItensMesa() {
                     <span class="badge ${item.tipo === 'atacado' ? 'badge-warning' : 'badge-neutra'}">${item.tipo.toUpperCase()}</span><br>
                     <small style="color: var(--text-muted);">${formatarMoeda(item.preco)} un. | Sub: ${formatarMoeda(subtotal)}</small>
                 </div>
-                <div class="qty-controls">
-                    <button class="btn btn-danger btn-sm" onclick="alterarQtdItemMesa(${index}, -1)">-</button>
-                    <span>${item.qtd}</span>
-                    <button class="btn btn-success btn-sm" onclick="alterarQtdItemMesa(${index}, 1)">+</button>
-                </div>
+                ${controles}
             </div>
         `;
     });
@@ -369,7 +672,7 @@ function renderItensMesa() {
     renderResumoFechamento();
 }
 
-// ===== Fechamento da conta =====
+// ===== Fechamento da conta (só dono) =====
 function calcularFechamento() {
     const mesa = mesas[mesaAtualIndex];
     const subtotal = totalMesa(mesa);
@@ -382,6 +685,11 @@ function calcularFechamento() {
 
 function renderResumoFechamento() {
     if (mesaAtualIndex === null) return;
+    const mesa = mesas[mesaAtualIndex];
+    if (!ehDono()) {
+        document.getElementById('mesa-total').innerText = formatarMoeda(totalMesa(mesa));
+        return;
+    }
     const { subtotal, taxa, desconto, total } = calcularFechamento();
     const linhas = [`<div class="resumo-row"><span>Subtotal</span><span>${formatarMoeda(subtotal)}</span></div>`];
     if (taxa > 0) linhas.push(`<div class="resumo-row"><span>Taxa de serviço (10%)</span><span>${formatarMoeda(taxa)}</span></div>`);
@@ -391,8 +699,8 @@ function renderResumoFechamento() {
     document.getElementById('mesa-total').innerText = formatarMoeda(total);
 }
 
-function fecharConta() {
-    if (mesaAtualIndex === null) return;
+async function fecharConta() {
+    if (mesaAtualIndex === null || !ehDono()) return;
     const mesa = mesas[mesaAtualIndex];
     if (mesa.itens.length === 0) {
         alert('Esta mesa não tem consumo para fechar.');
@@ -417,22 +725,21 @@ function fecharConta() {
 
     if (!confirm(resumo)) return;
 
-    historico.push({
-        id: novoId(),
-        data: new Date().toISOString(),
-        mesa: mesa.numero,
-        cliente: mesa.cliente,
-        itens: mesa.itens.map(item => ({ ...item })),
-        subtotal, taxa, desconto, total, pagamento,
-        custoTotal: mesa.itens.reduce((acc, item) => acc + item.custo * item.qtd, 0)
-    });
-
-    mesa.cliente = '';
-    mesa.itens = [];
-    document.getElementById('fechar-taxa').checked = false;
-    document.getElementById('fechar-desconto').value = '';
-    salvarDados();
-    fecharModal();
+    try {
+        const { error } = await sb.rpc('fechar_conta', {
+            p_mesa_id: mesa.id,
+            p_taxa: document.getElementById('fechar-taxa').checked,
+            p_desconto: desconto,
+            p_pagamento: pagamento
+        });
+        if (error) throw error;
+        document.getElementById('fechar-taxa').checked = false;
+        document.getElementById('fechar-desconto').value = '';
+        fecharModal();
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
 // ===== Caixa: resumos, filtro, vendas, despesas, movimentos, fechamento =====
@@ -467,6 +774,7 @@ function garantirDatasPadrao() {
 }
 
 function renderHistorico() {
+    if (!ehDono()) return;
     garantirDatasPadrao();
     const hoje = periodoHoje();
     const semana = periodoSemana();
@@ -486,7 +794,7 @@ function renderHistorico() {
     const lista = document.getElementById('historico-lista');
     lista.innerHTML = vendas.length === 0
         ? '<p style="color: var(--text-muted); font-size: 0.9rem;">Nenhuma conta fechada no período.</p>'
-        : [...vendas].reverse().map(v => {
+        : vendas.map(v => {
             const quando = new Date(v.data).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
             const itens = (v.itens || []).map(i =>
                 `${i.qtd}x ${escaparHtml(i.nome)}${i.tipo === 'atacado' ? ' (atacado)' : ''} (${formatarMoeda(numero(i.preco) * inteiro(i.qtd))})`).join('<br>');
@@ -511,7 +819,8 @@ function renderHistorico() {
 }
 
 // --- Despesas ---
-function salvarDespesa() {
+async function salvarDespesa() {
+    if (!ehDono()) return;
     const data = document.getElementById('despesa-data').value;
     const categoria = document.getElementById('despesa-categoria').value;
     const descricao = document.getElementById('despesa-descricao').value.trim();
@@ -520,18 +829,28 @@ function salvarDespesa() {
     if (!descricao) { alert('Informe a descrição da despesa.'); return; }
     if (Number.isNaN(valor) || valor <= 0) { alert('Valor inválido. Use por exemplo 350,00.'); return; }
 
-    despesas.push({ id: novoId(), data, categoria, descricao, valor });
-    document.getElementById('despesa-descricao').value = '';
-    document.getElementById('despesa-valor').value = '';
-    salvarDados();
-    renderHistorico();
+    try {
+        const { error } = await sb.from('despesas').insert({
+            data, categoria, descricao, valor, criado_por: usuario.id
+        });
+        if (error) throw error;
+        document.getElementById('despesa-descricao').value = '';
+        document.getElementById('despesa-valor').value = '';
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
-function excluirDespesa(id) {
-    if (!confirm('Excluir esta despesa?')) return;
-    despesas = despesas.filter(d => d.id !== id);
-    salvarDados();
-    renderHistorico();
+async function excluirDespesa(id) {
+    if (!ehDono() || !confirm('Excluir esta despesa?')) return;
+    try {
+        const { error } = await sb.from('despesas').delete().eq('id', id);
+        if (error) throw error;
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
 function renderDespesas() {
@@ -543,7 +862,7 @@ function renderDespesas() {
     lista.innerHTML = visiveis.length === 0
         ? '<p style="color: var(--text-muted); font-size: 0.9rem;">Nenhuma despesa no período.</p>'
         : `<div class="resumo-row total-row"><span>Total de despesas</span><span>${formatarMoeda(total)}</span></div>` +
-            [...visiveis].sort((a, b) => b.data.localeCompare(a.data)).map(d => `
+            visiveis.map(d => `
                 <div class="item-row">
                     <div>
                         <strong>${escaparHtml(d.descricao)}</strong><br>
@@ -551,7 +870,7 @@ function renderDespesas() {
                     </div>
                     <div class="qty-controls">
                         <strong class="text-danger">- ${formatarMoeda(d.valor)}</strong>
-                        <button class="btn btn-danger btn-sm" onclick="excluirDespesa(${d.id})">Excluir</button>
+                        <button class="btn btn-danger btn-sm" onclick="excluirDespesa('${d.id}')">Excluir</button>
                     </div>
                 </div>
             `).join('');
@@ -559,32 +878,41 @@ function renderDespesas() {
 
 // --- Entrada/saída manual ---
 const TIPOS_ENTRADA = ['Suprimento', 'Outra entrada'];
+function ehEntrada(movimento) { return TIPOS_ENTRADA.includes(movimento.tipo); }
 
-function ehEntrada(movimento) {
-    return TIPOS_ENTRADA.includes(movimento.tipo);
-}
-
-function salvarMovimento() {
+async function salvarMovimento() {
+    if (!ehDono()) return;
     const data = document.getElementById('movimento-data').value;
-    const tipo = document.getElementById('movimento-tipo').value;
+    const tipoRotulo = document.getElementById('movimento-tipo').value;
     const descricao = document.getElementById('movimento-descricao').value.trim();
     const valor = parseMoeda(document.getElementById('movimento-valor').value);
     if (!data) { alert('Informe a data do lançamento.'); return; }
     if (!descricao) { alert('Informe a descrição do lançamento.'); return; }
     if (Number.isNaN(valor) || valor <= 0) { alert('Valor inválido. Use por exemplo 100,00.'); return; }
 
-    movimentos.push({ id: novoId(), data, tipo, descricao, valor });
-    document.getElementById('movimento-descricao').value = '';
-    document.getElementById('movimento-valor').value = '';
-    salvarDados();
-    renderHistorico();
+    try {
+        const { error } = await sb.from('caixa_movimentos').insert({
+            data, tipo: TIPOS_MOVIMENTO[tipoRotulo], descricao, valor,
+            criado_por: usuario.id
+        });
+        if (error) throw error;
+        document.getElementById('movimento-descricao').value = '';
+        document.getElementById('movimento-valor').value = '';
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
-function excluirMovimento(id) {
-    if (!confirm('Excluir este lançamento de caixa?')) return;
-    movimentos = movimentos.filter(m => m.id !== id);
-    salvarDados();
-    renderHistorico();
+async function excluirMovimento(id) {
+    if (!ehDono() || !confirm('Excluir este lançamento de caixa?')) return;
+    try {
+        const { error } = await sb.from('caixa_movimentos').delete().eq('id', id);
+        if (error) throw error;
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
 function renderMovimentos() {
@@ -598,7 +926,7 @@ function renderMovimentos() {
         ? '<p style="color: var(--text-muted); font-size: 0.9rem;">Nenhum lançamento manual no período.</p>'
         : `<div class="resumo-row"><span>Entradas manuais</span><span>${formatarMoeda(entradas)}</span></div>
            <div class="resumo-row"><span>Saídas manuais</span><span>- ${formatarMoeda(saidas)}</span></div>` +
-            [...visiveis].sort((a, b) => b.data.localeCompare(a.data)).map(m => `
+            visiveis.map(m => `
                 <div class="item-row">
                     <div>
                         <strong>${escaparHtml(m.descricao)}</strong><br>
@@ -606,7 +934,7 @@ function renderMovimentos() {
                     </div>
                     <div class="qty-controls">
                         <strong class="${ehEntrada(m) ? 'text-primary' : 'text-danger'}">${ehEntrada(m) ? '+' : '-'} ${formatarMoeda(m.valor)}</strong>
-                        <button class="btn btn-danger btn-sm" onclick="excluirMovimento(${m.id})">Excluir</button>
+                        <button class="btn btn-danger btn-sm" onclick="excluirMovimento('${m.id}')">Excluir</button>
                     </div>
                 </div>
             `).join('');
@@ -622,7 +950,6 @@ function calcularFechamentoDia(dataChave) {
     const saidas = movimentosDia.filter(m => !ehEntrada(m)).reduce((acc, m) => acc + numero(m.valor), 0);
     const totalDespesas = despesas.filter(d => d.data === dataChave)
         .reduce((acc, d) => acc + numero(d.valor), 0);
-    const esperadoDinheiro = numero(porPagamento['Dinheiro']) + entradas - saidas;
     return {
         data: dataChave,
         vendas: vendasDia.length,
@@ -631,13 +958,13 @@ function calcularFechamentoDia(dataChave) {
         entradas,
         saidas,
         despesas: totalDespesas,
-        esperadoDinheiro
+        esperadoDinheiro: numero(porPagamento['Dinheiro']) + entradas - saidas
     };
 }
 
 function renderFechamentoPreview() {
     const preview = document.getElementById('fechamento-preview');
-    if (!preview) return;
+    if (!preview || !ehDono()) return;
     garantirDatasPadrao();
     const dataChave = document.getElementById('fechamento-data').value || hojeChave();
     const calc = calcularFechamentoDia(dataChave);
@@ -662,7 +989,8 @@ function renderFechamentoPreview() {
     preview.innerHTML = linhas.join('');
 }
 
-function fecharDia() {
+async function fecharDia() {
+    if (!ehDono()) return;
     garantirDatasPadrao();
     const dataChave = document.getElementById('fechamento-data').value || hojeChave();
     const contado = parseMoeda(document.getElementById('fechamento-contado').value);
@@ -670,36 +998,19 @@ function fecharDia() {
         alert('Informe o dinheiro contado (pode ser 0,00).');
         return;
     }
-
-    const existente = fechamentos.find(f => f.data === dataChave);
-    if (existente && !confirm(`Já existe fechamento de ${formatarDataChave(dataChave)}. Substituir pelo novo?`)) {
+    if (fechamentos.some(f => f.data === dataChave) &&
+        !confirm(`Já existe fechamento de ${formatarDataChave(dataChave)}. Substituir pelo novo?`)) {
         return;
     }
-
-    const calc = calcularFechamentoDia(dataChave);
-    const fechamento = {
-        id: existente ? existente.id : novoId(),
-        data: dataChave,
-        criadoEm: new Date().toISOString(),
-        vendas: calc.vendas,
-        totalVendas: calc.totalVendas,
-        porPagamento: calc.porPagamento,
-        entradas: calc.entradas,
-        saidas: calc.saidas,
-        despesas: calc.despesas,
-        esperadoDinheiro: calc.esperadoDinheiro,
-        contado,
-        diferenca: contado - calc.esperadoDinheiro,
-        estoqueFoto: estoque.map(p => ({
-            nome: p.nome, qtd: p.qtd, unFardo: p.unFardo, custo: p.custo, preco: p.preco
-        }))
-    };
-
-    fechamentos = fechamentos.filter(f => f.data !== dataChave);
-    fechamentos.push(fechamento);
-    salvarDados();
-    renderHistorico();
-    alert(`Dia ${formatarDataChave(dataChave)} fechado. Diferença: ${formatarMoeda(fechamento.diferenca)}.`);
+    try {
+        const { error } = await sb.rpc('fechar_dia', { p_data: dataChave, p_contado: contado });
+        if (error) throw error;
+        await atualizarTela();
+        const fechamento = fechamentos.find(f => f.data === dataChave);
+        alert(`Dia ${formatarDataChave(dataChave)} fechado. Diferença: ${formatarMoeda(fechamento ? fechamento.diferenca : 0)}.`);
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
 function renderFechamentos() {
@@ -707,7 +1018,8 @@ function renderFechamentos() {
     if (!lista) return;
     lista.innerHTML = fechamentos.length === 0
         ? '<p style="color: var(--text-muted); font-size: 0.9rem;">Nenhum fechamento gravado ainda.</p>'
-        : [...fechamentos].sort((a, b) => b.data.localeCompare(a.data)).map(f => {
+        : fechamentos.map(f => {
+            const calc = calcularFechamentoDia(f.data);
             const pagamentos = Object.entries(f.porPagamento || {})
                 .map(([forma, valor]) => `${escaparHtml(forma)} ${formatarMoeda(valor)}`).join(' • ');
             const foto = (f.estoqueFoto || [])
@@ -716,11 +1028,11 @@ function renderFechamentos() {
                 <details class="item-row historico-item">
                     <summary>
                         <strong>${formatarDataChave(f.data)}</strong>
-                        <span>Vendas ${formatarMoeda(f.totalVendas)} • Diferença <strong class="${numero(f.diferenca) < 0 ? 'text-danger' : 'text-primary'}">${formatarMoeda(f.diferenca)}</strong></span>
+                        <span>Vendas ${formatarMoeda(calc.totalVendas)} • Diferença <strong class="${numero(f.diferenca) < 0 ? 'text-danger' : 'text-primary'}">${formatarMoeda(f.diferenca)}</strong></span>
                     </summary>
                     <div class="historico-detalhe">
                         ${pagamentos ? pagamentos + '<br>' : ''}
-                        Entradas ${formatarMoeda(f.entradas)} • Saídas ${formatarMoeda(f.saidas)} • Despesas ${formatarMoeda(f.despesas)}<br>
+                        Entradas ${formatarMoeda(calc.entradas)} • Saídas ${formatarMoeda(calc.saidas)} • Despesas ${formatarMoeda(calc.despesas)}<br>
                         Esperado em dinheiro ${formatarMoeda(f.esperadoDinheiro)} • Contado ${formatarMoeda(f.contado)}<br>
                         <small>Estoque no fechamento:<br>${foto || '—'}</small>
                     </div>
@@ -736,10 +1048,9 @@ function dadosTabelaMensal() {
     for (let i = 11; i >= 0; i--) {
         const referencia = new Date(agora.getFullYear(), agora.getMonth() - i, 1);
         const periodo = periodoMes(referencia);
-        const resumo = resumoPeriodo(periodo.inicio, periodo.fim);
         linhas.push({
             rotulo: referencia.toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' }),
-            ...resumo
+            ...resumoPeriodo(periodo.inicio, periodo.fim)
         });
     }
     return linhas;
@@ -771,6 +1082,7 @@ function cartaoPeriodo(rotulo, resumo) {
 }
 
 function renderDashboard() {
+    if (!ehDono()) return;
     const hoje = periodoHoje();
     const semana = periodoSemana();
     const mes = periodoMes();
@@ -830,8 +1142,9 @@ function renderDashboard() {
     `;
 }
 
-// ===== Estoque =====
+// ===== Estoque (só dono) =====
 function renderInventario() {
+    if (!ehDono()) return;
     const totalUnidades = estoque.reduce((acc, p) => acc + p.qtd, 0);
     const valorCusto = estoque.reduce((acc, p) => acc + p.custo * p.qtd, 0);
     const valorVarejo = estoque.reduce((acc, p) => acc + p.preco * p.qtd, 0);
@@ -868,11 +1181,11 @@ function renderInventario() {
                     <small>Estoque: <strong>${textoCaixas(prod)}</strong> • mínimo ${prod.minimoCaixas} cx</small>
                 </div>
                 <div class="qty-controls">
-                    <button class="btn btn-danger btn-sm" onclick="ajustarEstoque(${prod.id}, -1)">-1</button>
-                    <button class="btn btn-primary btn-sm" onclick="ajustarEstoque(${prod.id}, 1)">+1</button>
-                    <button class="btn btn-primary btn-sm" onclick="entradaFardo(${prod.id})">+ Fardo</button>
-                    <button class="btn btn-primary btn-sm" onclick="editarProduto(${prod.id})">Editar</button>
-                    <button class="btn btn-danger btn-sm" onclick="removerProduto(${prod.id})">Excluir</button>
+                    <button class="btn btn-danger btn-sm" onclick="ajustarEstoque('${prod.id}', -1)">-1</button>
+                    <button class="btn btn-primary btn-sm" onclick="ajustarEstoque('${prod.id}', 1)">+1</button>
+                    <button class="btn btn-primary btn-sm" onclick="entradaFardo('${prod.id}')">+ Fardo</button>
+                    <button class="btn btn-primary btn-sm" onclick="editarProduto('${prod.id}')">Editar</button>
+                    <button class="btn btn-danger btn-sm" onclick="removerProduto('${prod.id}')">Excluir</button>
                 </div>
             </div>
         `;
@@ -890,7 +1203,8 @@ function lerMoedaCampo(id, rotulo, obrigatorio = true) {
     return valor;
 }
 
-function salvarProduto() {
+async function salvarProduto() {
+    if (!ehDono()) return;
     const nome = document.getElementById('prod-nome').value.trim();
     const custo = lerMoedaCampo('prod-custo', 'Custo', false) ?? 0;
     const preco = lerMoedaCampo('prod-preco', 'Preço varejo');
@@ -912,24 +1226,24 @@ function salvarProduto() {
     const dados = {
         nome,
         custo,
-        preco,
-        precoAtacado: atacadoLido === null ? preco : atacadoLido,
-        qtd,
-        unFardo,
-        minimoCaixas
+        preco_varejo: preco,
+        preco_atacado: atacadoLido === null ? preco : atacadoLido,
+        estoque_un: qtd,
+        un_por_fardo: unFardo,
+        estoque_min_caixas: minimoCaixas,
+        ativo: true
     };
 
-    if (editandoProdutoId !== null) {
-        const prod = estoque.find(p => p.id === editandoProdutoId);
-        if (prod) Object.assign(prod, dados);
+    try {
+        const { error } = editandoProdutoId !== null
+            ? await sb.from('produtos').update(dados).eq('id', editandoProdutoId)
+            : await sb.from('produtos').insert(dados);
+        if (error) throw error;
         cancelarEdicaoProduto();
-    } else {
-        estoque.push({ id: novoId(), ...dados });
-        limparFormularioProduto();
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
     }
-
-    salvarDados();
-    renderInventario();
 }
 
 function limparFormularioProduto() {
@@ -971,16 +1285,22 @@ function cancelarEdicaoProduto() {
     document.getElementById('produto-cancelar-btn').classList.add('hidden');
 }
 
-function ajustarEstoque(id, delta) {
+async function ajustarEstoque(id, delta) {
+    if (!ehDono()) return;
     const prod = estoque.find(p => p.id === id);
-    if (prod) {
-        prod.qtd = Math.max(0, prod.qtd + delta);
-        salvarDados();
-        renderInventario();
+    if (!prod) return;
+    try {
+        const { error } = await sb.from('produtos')
+            .update({ estoque_un: Math.max(0, prod.qtd + delta) }).eq('id', id);
+        if (error) throw error;
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
     }
 }
 
-function entradaFardo(id) {
+async function entradaFardo(id) {
+    if (!ehDono()) return;
     const prod = estoque.find(p => p.id === id);
     if (!prod) return;
     const resposta = prompt(`Quantos fardos de "${prod.nome}" entraram? (1 fardo = ${prod.unFardo} un)`, '1');
@@ -990,32 +1310,67 @@ function entradaFardo(id) {
         alert('Informe a quantidade de fardos (número inteiro a partir de 1).');
         return;
     }
-    prod.qtd += fardos * prod.unFardo;
-    salvarDados();
-    renderInventario();
+    try {
+        const { error } = await sb.rpc('entrada_fardos',
+            { p_produto_id: id, p_fardos: fardos });
+        if (error) throw error;
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
+    }
 }
 
-function removerProduto(id) {
+// Excluir = inativar (preserva histórico, auditoria e vendas antigas).
+async function removerProduto(id) {
+    if (!ehDono()) return;
     const emComanda = mesas.some(mesa => mesa.itens.some(item => item.id === id));
     if (emComanda) {
         alert('Este produto está em uma comanda aberta. Feche ou esvazie a mesa antes de excluir.');
         return;
     }
-    if (confirm('Remover este produto do inventário?')) {
-        estoque = estoque.filter(p => p.id !== id);
+    if (!confirm('Excluir este produto do inventário? Ele sai das listas, mas o histórico é mantido.')) return;
+    try {
+        const { error } = await sb.from('produtos').update({ ativo: false }).eq('id', id);
+        if (error) throw error;
         if (editandoProdutoId === id) cancelarEdicaoProduto();
-        salvarDados();
-        renderInventario();
+        await atualizarTela();
+    } catch (e) {
+        mostrarErro(e);
     }
 }
 
-// Registrar Service Worker (PWA instalável + offline)
-if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
+// ===== Conexão / inicialização =====
+function atualizarAvisoConexao() {
+    const aviso = document.getElementById('aviso-conexao');
+    if (!aviso) return;
+    if (navigator.onLine === false) {
+        aviso.textContent = '📴 Sem internet: o app abre, mas os dados são online e precisam de conexão para carregar e salvar.';
+        aviso.classList.remove('hidden');
+    } else {
+        aviso.classList.add('hidden');
+    }
 }
 
-// Inicializar (salva a migração dos dados antigos)
-salvarDados();
-renderMesas();
+if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => { atualizarAvisoConexao(); agendarAtualizacao(); });
+    window.addEventListener('offline', atualizarAvisoConexao);
+
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('./sw.js').catch(() => {});
+        });
+    }
+
+    atualizarAvisoConexao();
+    if (!sb) {
+        mostrarLogin('Não foi possível carregar o sistema (sem internet?). Recarregue a página quando a conexão voltar.');
+    } else {
+        sb.auth.onAuthStateChange((_evento, session) => {
+            // Evita travar o callback do Auth com chamadas ao banco dentro dele
+            setTimeout(() => aoMudarSessao(session), 0);
+        });
+        sb.auth.getSession()
+            .then(({ data }) => aoMudarSessao(data.session))
+            .catch(() => mostrarLogin());
+    }
+}
