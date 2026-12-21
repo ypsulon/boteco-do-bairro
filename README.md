@@ -50,6 +50,6 @@ Aplicação Web (PWA) **online e multiusuário** para controle de mesas, comanda
 - `sw.js`: Service Worker do shell offline (PWA). Nunca cacheia chamadas à API do Supabase; dados são sempre online.
 
 ## Como usar
-1. **Online:** https://ypsulon.github.io/bar666/ — abra no celular, faça login com seu e-mail/senha e, para instalar, menu do Chrome → **"Adicionar à tela inicial" / "Instalar app"**.
+1. **Online:** https://ypsulon.github.io/boteco-do-bairro/ — abra no celular, faça login com seu e-mail/senha e, para instalar, menu do Chrome → **"Adicionar à tela inicial" / "Instalar app"**.
 2. **Usuários novos:** criados manualmente no painel do Supabase (Authentication → Users), nascem como garçom; dono promove pelo SQL do `supabase/README.md`.
 3. **Trocar de projeto Supabase:** edite `config.js` (URL + publishable key) e aplique o `supabase/schema.sql` no projeto novo.
