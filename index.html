@@ -225,6 +225,12 @@
 <div id="view-dashboard" class="container hidden">
     <div id="dashboard-conteudo"></div>
     <div class="card">
+        <h3>💾 Cópia de segurança</h3>
+        <p style="color: var(--text-muted); font-size: 0.9rem;">Baixa um arquivo com produtos, mesas, comandas, vendas, despesas, caixa, fechamentos e auditoria. Guarde fora do celular (Drive, e-mail ou computador). Recomendado: 1x por semana.</p>
+        <button id="btn-backup" class="btn btn-primary" onclick="baixarBackup()">Baixar cópia de segurança</button>
+        <p id="backup-status" style="font-size: 0.9rem;"></p>
+    </div>
+    <div class="card">
         <h3>Tabela mensal (últimos 12 meses)</h3>
         <div id="tabela-mensal" class="tabela-wrap"></div>
     </div>

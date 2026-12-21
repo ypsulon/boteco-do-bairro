@@ -1403,6 +1403,72 @@ function renderDashboard() {
     `;
 }
 
+
+// ===== Cópia de segurança (só dono) =====
+// Exporta todas as tabelas visíveis ao dono em um JSON, paginando de
+// 1.000 em 1.000 linhas para não truncar histórico grande. Não inclui
+// senhas (ficam no Auth do Supabase, fora das tabelas).
+const TABELAS_BACKUP = ['perfis', 'produtos', 'mesas', 'comanda_itens',
+    'vendas', 'venda_itens', 'despesas', 'caixa_movimentos',
+    'fechamentos', 'auditoria'];
+
+async function baixarTabelaBackup(tabela) {
+    const linhas = [];
+    const pagina = 1000;
+    for (let inicio = 0; ; inicio += pagina) {
+        const { data, error } = await sb.from(tabela)
+            .select('*').range(inicio, inicio + pagina - 1);
+        if (error) throw error;
+        linhas.push(...(data || []));
+        if (!data || data.length < pagina) break;
+    }
+    return linhas;
+}
+
+async function baixarBackup() {
+    if (!ehDono()) return;
+    const botao = document.getElementById('btn-backup');
+    const status = document.getElementById('backup-status');
+    if (botao) botao.disabled = true;
+    try {
+        const tabelas = {};
+        const contagens = {};
+        for (const tabela of TABELAS_BACKUP) {
+            if (status) status.textContent = `Copiando ${tabela}...`;
+            tabelas[tabela] = await baixarTabelaBackup(tabela);
+            contagens[tabela] = tabelas[tabela].length;
+        }
+        const agora = new Date();
+        const backup = {
+            app: 'Boteco do Bairro',
+            gerado_em: agora.toISOString(),
+            gerado_por: perfil ? perfil.nome : null,
+            contagens,
+            tabelas
+        };
+        const nome = `backup-boteco-do-bairro-${agora.toISOString().slice(0, 10)}.json`;
+        const blob = new Blob([JSON.stringify(backup, null, 2)],
+            { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = nome;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        const total = Object.values(contagens).reduce((a, b) => a + b, 0);
+        if (status) {
+            status.textContent = `✅ Cópia baixada (${nome}): ${total} registros no total. Guarde fora do celular.`;
+        }
+    } catch (e) {
+        if (status) status.textContent = '⚠️ Não consegui gerar a cópia. Confira a internet e tente de novo.';
+        mostrarErro(e);
+    } finally {
+        if (botao) botao.disabled = false;
+    }
+}
+
 // ===== Estoque (só dono) =====
 function renderInventario() {
     if (!ehDono()) return;
