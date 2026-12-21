@@ -41,6 +41,9 @@ create table if not exists public.produtos (
     estoque_un         integer not null default 0 check (estoque_un >= 0),
     estoque_min_caixas integer not null default 2 check (estoque_min_caixas >= 0),
     ativo              boolean not null default true,
+    foto_url           text,
+    promo_qtd          integer check (promo_qtd is null or promo_qtd > 1),
+    promo_preco        numeric(12,2) check (promo_preco is null or promo_preco >= 0),
     criado_em          timestamptz not null default now(),
     atualizado_em      timestamptz not null default now()
 );
@@ -261,7 +264,10 @@ select
     p.preco_atacado,
     p.un_por_fardo,
     p.estoque_un,
-    p.estoque_min_caixas
+    p.estoque_min_caixas,
+    p.foto_url,
+    p.promo_qtd,
+    p.promo_preco
 from public.produtos p
 where p.ativo
   and exists (select 1 from public.perfis pf where pf.id = auth.uid() and pf.ativo);
@@ -562,9 +568,20 @@ begin
         raise exception 'Mesa não encontrada.';
     end if;
 
-    select coalesce(sum(qtd * preco_unit), 0) into v_subtotal
-    from public.comanda_itens
-    where mesa_id = p_mesa_id and cancelado_em is null;
+    select coalesce(sum(
+        case
+            when g.tipo = 'varejo' and p.promo_qtd > 1 and p.promo_preco is not null
+            then (g.qtd_total / p.promo_qtd) * p.promo_preco
+                 + (g.qtd_total % p.promo_qtd) * g.preco_unit
+            else g.qtd_total * g.preco_unit
+        end), 0) into v_subtotal
+    from (
+        select produto_id, tipo, preco_unit, sum(qtd)::integer as qtd_total
+        from public.comanda_itens
+        where mesa_id = p_mesa_id and cancelado_em is null
+        group by produto_id, tipo, preco_unit
+    ) g
+    join public.produtos p on p.id = g.produto_id;
 
     if not exists (select 1 from public.comanda_itens
                    where mesa_id = p_mesa_id and cancelado_em is null) then
