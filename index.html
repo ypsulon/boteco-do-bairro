@@ -95,6 +95,22 @@
                 <input type="number" id="prod-minimo-caixas" min="0" step="1" value="2">
             </div>
         </div>
+        <label class="field-label" for="prod-foto-url">Foto do produto (URL, opcional)</label>
+        <div class="row-inputs align-center">
+            <img id="prod-foto-preview" class="produto-foto hidden" alt="Foto do produto">
+            <input type="url" id="prod-foto-url" placeholder="Ex: https://.../produto.jpg" oninput="atualizarPreviewFotoProduto()">
+        </div>
+        <div class="row-inputs">
+            <div class="field">
+                <label class="field-label" for="prod-promo-qtd">Promoção: quantidade (opcional)</label>
+                <input type="number" id="prod-promo-qtd" min="2" step="1" placeholder="Ex: 3">
+            </div>
+            <div class="field">
+                <label class="field-label" for="prod-promo-preco">Promoção: preço do combo (R$)</label>
+                <input type="text" inputmode="decimal" id="prod-promo-preco" placeholder="Ex: 10,00">
+            </div>
+        </div>
+        <p class="ajuda-campo">Promoção vale no varejo: ex. quantidade 3 e preço 10,00 = “3 por R$ 10,00”. Deixe os dois vazios para não ter promoção.</p>
         <button class="btn btn-success full-width" id="produto-salvar-btn" onclick="salvarProduto()">Salvar Produto</button>
         <button class="btn btn-danger full-width hidden" id="produto-cancelar-btn" onclick="cancelarEdicaoProduto()">Cancelar edição</button>
     </div>
@@ -225,7 +241,9 @@
 
         <div class="modal-section">
             <h4>Adicionar Item ao Pedido</h4>
-            <select id="select-produto"></select>
+            <input type="text" id="produto-busca" placeholder="🔎 Buscar produto..." oninput="preencherSelectProdutos()">
+            <div id="produto-seletor" class="produto-seletor" role="listbox" aria-label="Produtos"></div>
+            <select id="select-produto" class="hidden" aria-hidden="true" tabindex="-1"></select>
             <div class="row-inputs align-center">
                 <select id="pedido-tipo" class="input-tipo">
                     <option value="varejo" selected>Varejo</option>
@@ -239,6 +257,7 @@
         <div class="modal-section">
             <h4>Consumo da Mesa</h4>
             <div id="mesa-itens-lista"></div>
+            <div id="mesa-resumo-promo" class="resumo"></div>
         </div>
 
         <div class="modal-section" id="secao-fechamento">

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bar-app-v5';
+const CACHE_NAME = 'bar-app-v6';
 const ASSETS = [
     './',
     './index.html',

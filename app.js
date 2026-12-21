@@ -174,6 +174,53 @@ function emAlerta(prod) {
     return prod.qtd <= prod.minimoCaixas * prod.unFardo;
 }
 
+// ===== Foto e promoção por quantidade =====
+// Promoção (só varejo): a cada promoQtd unidades cobra promoPreco,
+// o resto sai pelo preço unitário. Ex.: 1x4, 3 por 10 -> 3=10, 4=14, 6=20.
+// O servidor (fechar_conta) usa a mesma regra; aqui é só espelho p/ tela.
+function temPromo(prod) {
+    return !!prod && inteiro(prod.promoQtd) > 1 &&
+        prod.promoPreco !== null && prod.promoPreco !== undefined &&
+        Number.isFinite(Number(prod.promoPreco)) && Number(prod.promoPreco) >= 0;
+}
+
+function textoPromo(prod) {
+    return temPromo(prod) ? `${inteiro(prod.promoQtd)} por ${formatarMoeda(prod.promoPreco)}` : '';
+}
+
+function seloPromo(prod) {
+    return temPromo(prod)
+        ? ` <span class="badge badge-promo" title="Promoção no varejo">${escaparHtml(textoPromo(prod))}</span>`
+        : '';
+}
+
+function arredondarCentavos(valor) {
+    return Math.round((Number(valor) || 0) * 100) / 100;
+}
+
+// Total de um grupo (produto+tipo+preço) já com promoção, se houver.
+function totalGrupoComPromo(qtd, precoUnit, tipo, prod) {
+    const bruto = arredondarCentavos(qtd * precoUnit);
+    if (tipo !== 'varejo' || !temPromo(prod)) return { bruto, total: bruto, economia: 0 };
+    const combos = Math.floor(qtd / inteiro(prod.promoQtd));
+    const resto = qtd % inteiro(prod.promoQtd);
+    const total = arredondarCentavos(combos * numero(prod.promoPreco) + resto * precoUnit);
+    return { bruto, total, economia: arredondarCentavos(bruto - total) };
+}
+
+function produtoPorId(id) {
+    return estoque.find(p => p.id === id) || null;
+}
+
+// Miniatura com fallback (sem foto ou foto quebrada = marcador neutro).
+function htmlFotoProduto(prod, classe = 'produto-foto') {
+    const nome = escaparHtml((prod && prod.nome) || 'Produto');
+    if (prod && prod.fotoUrl) {
+        return `<img class="${classe}" src="${escaparHtml(prod.fotoUrl)}" alt="${nome}" loading="lazy" onerror="this.outerHTML='<span class=\\'${classe} foto-placeholder\\' aria-hidden=\\'true\\'>🍺</span>'">`;
+    }
+    return `<span class="${classe} foto-placeholder" aria-hidden="true">🍺</span>`;
+}
+
 // ===== Mapeamento banco -> tela =====
 function mapearProduto(p) {
     return {
@@ -184,7 +231,10 @@ function mapearProduto(p) {
         precoAtacado: numero(p.preco_atacado),
         unFardo: Math.max(1, inteiro(p.un_por_fardo, 1)),
         minimoCaixas: Math.max(0, inteiro(p.estoque_min_caixas, 2)),
-        qtd: Math.max(0, inteiro(p.estoque_un))
+        qtd: Math.max(0, inteiro(p.estoque_un)),
+        fotoUrl: p.foto_url ? String(p.foto_url) : null,
+        promoQtd: p.promo_qtd === null || p.promo_qtd === undefined ? null : inteiro(p.promo_qtd),
+        promoPreco: p.promo_preco === null || p.promo_preco === undefined ? null : numero(p.promo_preco)
     };
 }
 
@@ -222,15 +272,15 @@ async function carregarDados() {
         .map(mapearProduto);
     const nomeProduto = id => (estoque.find(p => p.id === id) || {}).nome || 'Produto';
 
-    // Agrupa linhas iguais (produto+tipo+preço+custo) para exibição;
-    // guarda os ids das linhas para cancelar pelo servidor.
+    // Agrupa linhas iguais (produto+tipo+preço) para exibição e para a
+    // promoção por quantidade; guarda os ids das linhas p/ cancelar.
     const itensPorMesa = {};
     itensDb.forEach(i => {
         const lista = itensPorMesa[i.mesa_id] || (itensPorMesa[i.mesa_id] = []);
         const preco = numero(i.preco_unit);
         const custo = numero(i.custo_unit);
         const grupo = lista.find(g =>
-            g.id === i.produto_id && g.tipo === i.tipo && g.preco === preco && g.custo === custo);
+            g.id === i.produto_id && g.tipo === i.tipo && g.preco === preco);
         if (grupo) {
             grupo.qtd += inteiro(i.qtd);
             grupo.linhas.push({ rowId: i.id, qtd: inteiro(i.qtd) });
@@ -319,7 +369,7 @@ async function carregarDados() {
 // Recarrega e redesenha preservando o que está sendo digitado no modal.
 async function atualizarTela() {
     const camposModal = {};
-    ['mesa-cliente', 'select-produto', 'pedido-tipo', 'pedido-qtd',
+    ['mesa-cliente', 'select-produto', 'produto-busca', 'pedido-tipo', 'pedido-qtd',
      'fechar-taxa', 'fechar-desconto', 'fechar-pagamento'].forEach(id => {
         const el = document.getElementById(id);
         if (el) camposModal[id] = el.type === 'checkbox' ? el.checked : el.value;
@@ -505,8 +555,24 @@ function mudarAba(aba) {
 }
 
 // ===== Mesas e comanda =====
+// Resumo da mesa com promoção aplicada por grupo (produto+tipo+preço).
+function resumoMesa(mesa) {
+    let bruto = 0, total = 0, economia = 0;
+    mesa.itens.forEach(item => {
+        const calc = totalGrupoComPromo(item.qtd, item.preco, item.tipo, produtoPorId(item.id));
+        bruto += calc.bruto;
+        total += calc.total;
+        economia += calc.economia;
+    });
+    return {
+        bruto: arredondarCentavos(bruto),
+        total: arredondarCentavos(total),
+        economia: arredondarCentavos(economia)
+    };
+}
+
 function totalMesa(mesa) {
-    return mesa.itens.reduce((acc, item) => acc + (item.preco * item.qtd), 0);
+    return resumoMesa(mesa).total;
 }
 
 function renderMesas() {
@@ -544,15 +610,41 @@ async function adicionarMesa() {
     }
 }
 
+function selecionarProduto(id) {
+    const prod = produtoPorId(id);
+    if (!prod || prod.qtd <= 0) return;
+    document.getElementById('select-produto').value = id;
+    preencherSelectProdutos();
+}
+
+// Seletor visual com foto (o <select> oculto guarda o id escolhido).
 function preencherSelectProdutos() {
     const select = document.getElementById('select-produto');
+    if (!select) return;
     const selecionado = select.value;
     select.innerHTML = estoque.length === 0
         ? '<option value="">Nenhum produto cadastrado</option>'
         : estoque.map(p =>
-            `<option value="${p.id}" ${p.qtd <= 0 ? 'disabled' : ''}>${escaparHtml(p.nome)} — varejo ${formatarMoeda(p.preco)} / atacado ${formatarMoeda(p.precoAtacado)} (Disp: ${p.qtd} un)${p.qtd <= 0 ? ' — ESGOTADO' : ''}</option>`
+            `<option value="${p.id}" ${p.qtd <= 0 ? 'disabled' : ''}>${escaparHtml(p.nome)}</option>`
         ).join('');
     if (selecionado && estoque.some(p => p.id === selecionado)) select.value = selecionado;
+
+    const seletor = document.getElementById('produto-seletor');
+    if (!seletor) return;
+    const busca = (document.getElementById('produto-busca')?.value || '').trim().toLowerCase();
+    const visiveis = estoque.filter(p => p.nome.toLowerCase().includes(busca));
+    seletor.innerHTML = visiveis.length === 0
+        ? '<p class="seletor-vazio">Nenhum produto encontrado.</p>'
+        : visiveis.map(p => `
+            <button type="button" role="option" aria-selected="${select.value === p.id}"
+                class="produto-opcao ${select.value === p.id ? 'selecionado' : ''}"
+                ${p.qtd <= 0 ? 'disabled' : ''} onclick="selecionarProduto('${p.id}')">
+                ${htmlFotoProduto(p, 'produto-foto item-foto')}
+                <span class="produto-opcao-info">
+                    <strong>${escaparHtml(p.nome)}</strong>${seloPromo(p)}<br>
+                    <small>Varejo ${formatarMoeda(p.preco)} • Atacado ${formatarMoeda(p.precoAtacado)} • Disp: ${p.qtd} un${p.qtd <= 0 ? ' — ESGOTADO' : ''}</small>
+                </span>
+            </button>`).join('');
 }
 
 function abrirModalMesa(index) {
@@ -650,7 +742,11 @@ function renderItensMesa() {
     }
 
     mesa.itens.forEach((item, index) => {
-        const subtotal = item.preco * item.qtd;
+        const prod = produtoPorId(item.id);
+        const calc = totalGrupoComPromo(item.qtd, item.preco, item.tipo, prod);
+        const subtotalHtml = calc.economia > 0
+            ? `<s>${formatarMoeda(calc.bruto)}</s> <strong class="text-primary">${formatarMoeda(calc.total)}</strong>`
+            : formatarMoeda(calc.total);
         const controles = ehDono() ? `
                 <div class="qty-controls">
                     <button class="btn btn-danger btn-sm" title="Cancelar última linha lançada" onclick="alterarQtdItemMesa(${index}, -1)">-</button>
@@ -659,15 +755,27 @@ function renderItensMesa() {
                 </div>` : `<div class="qty-controls"><span>${item.qtd} un</span></div>`;
         lista.innerHTML += `
             <div class="item-row">
-                <div>
-                    <strong>${escaparHtml(item.nome)}</strong>
-                    <span class="badge ${item.tipo === 'atacado' ? 'badge-warning' : 'badge-neutra'}">${item.tipo.toUpperCase()}</span><br>
-                    <small style="color: var(--text-muted);">${formatarMoeda(item.preco)} un. | Sub: ${formatarMoeda(subtotal)}</small>
+                <div class="item-com-foto">
+                    ${htmlFotoProduto(prod, 'produto-foto item-foto')}
+                    <div>
+                        <strong>${escaparHtml(item.nome)}</strong>
+                        <span class="badge ${item.tipo === 'atacado' ? 'badge-warning' : 'badge-neutra'}">${item.tipo.toUpperCase()}</span>${item.tipo === 'varejo' ? seloPromo(prod) : ''}<br>
+                        <small style="color: var(--text-muted);">${formatarMoeda(item.preco)} un. | Sub: ${subtotalHtml}</small>
+                    </div>
                 </div>
                 ${controles}
             </div>
         `;
     });
+
+    const resumo = resumoMesa(mesa);
+    const resumoPromo = document.getElementById('mesa-resumo-promo');
+    if (resumoPromo) {
+        resumoPromo.innerHTML = resumo.economia > 0 ? `
+            <div class="resumo-row"><span>Subtotal</span><span>${formatarMoeda(resumo.bruto)}</span></div>
+            <div class="resumo-row promo-economia"><span>Promoção</span><span>−${formatarMoeda(resumo.economia)}</span></div>
+            <div class="resumo-row total-row"><span>Total com promoção</span><span>${formatarMoeda(resumo.total)}</span></div>` : '';
+    }
 
     renderResumoFechamento();
 }
@@ -675,12 +783,12 @@ function renderItensMesa() {
 // ===== Fechamento da conta (só dono) =====
 function calcularFechamento() {
     const mesa = mesas[mesaAtualIndex];
-    const subtotal = totalMesa(mesa);
+    const { bruto, economia, total: subtotal } = resumoMesa(mesa); // subtotal já com promoção, igual ao servidor
     const taxa = document.getElementById('fechar-taxa').checked ? subtotal * 0.10 : 0;
     const descontoTexto = document.getElementById('fechar-desconto').value.trim();
     const desconto = descontoTexto === '' ? 0 : parseMoeda(descontoTexto);
     const total = Number.isNaN(desconto) ? subtotal + taxa : Math.max(0, subtotal + taxa - desconto);
-    return { subtotal, taxa, desconto, total };
+    return { bruto, economia, subtotal, taxa, desconto, total };
 }
 
 function renderResumoFechamento() {
@@ -690,8 +798,12 @@ function renderResumoFechamento() {
         document.getElementById('mesa-total').innerText = formatarMoeda(totalMesa(mesa));
         return;
     }
-    const { subtotal, taxa, desconto, total } = calcularFechamento();
-    const linhas = [`<div class="resumo-row"><span>Subtotal</span><span>${formatarMoeda(subtotal)}</span></div>`];
+    const { bruto, economia, subtotal, taxa, desconto, total } = calcularFechamento();
+    const linhas = economia > 0
+        ? [`<div class="resumo-row"><span>Subtotal</span><span>${formatarMoeda(bruto)}</span></div>`,
+           `<div class="resumo-row promo-economia"><span>Promoção</span><span>−${formatarMoeda(economia)}</span></div>`,
+           `<div class="resumo-row"><span>Subtotal com promoção</span><span>${formatarMoeda(subtotal)}</span></div>`]
+        : [`<div class="resumo-row"><span>Subtotal</span><span>${formatarMoeda(subtotal)}</span></div>`];
     if (taxa > 0) linhas.push(`<div class="resumo-row"><span>Taxa de serviço (10%)</span><span>${formatarMoeda(taxa)}</span></div>`);
     if (!Number.isNaN(desconto) && desconto > 0) linhas.push(`<div class="resumo-row"><span>Desconto</span><span>- ${formatarMoeda(desconto)}</span></div>`);
     if (Number.isNaN(desconto)) linhas.push('<div class="resumo-row text-danger"><span>Desconto inválido</span><span>—</span></div>');
@@ -707,7 +819,7 @@ async function fecharConta() {
         return;
     }
 
-    const { subtotal, taxa, desconto, total } = calcularFechamento();
+    const { bruto, economia, subtotal, taxa, desconto, total } = calcularFechamento();
     if (Number.isNaN(desconto) || desconto < 0 || desconto > subtotal + taxa) {
         alert('Desconto inválido: confira o valor (não pode passar do total da conta).');
         return;
@@ -716,7 +828,9 @@ async function fecharConta() {
 
     const resumo = [
         `Fechar a conta da Mesa ${mesa.numero}${mesa.cliente ? ' (' + mesa.cliente + ')' : ''}?`,
-        `Subtotal: ${formatarMoeda(subtotal)}`,
+        `Subtotal: ${formatarMoeda(bruto)}`,
+        economia > 0 ? `Promoção: −${formatarMoeda(economia)}` : null,
+        economia > 0 ? `Subtotal com promoção: ${formatarMoeda(subtotal)}` : null,
         taxa > 0 ? `Taxa de serviço: ${formatarMoeda(taxa)}` : null,
         desconto > 0 ? `Desconto: - ${formatarMoeda(desconto)}` : null,
         `Total: ${formatarMoeda(total)}`,
@@ -1174,9 +1288,11 @@ function renderInventario() {
         const margemAtacado = margem(prod.precoAtacado, prod.custo);
         return `
             <div class="item-row produto-row">
+                ${htmlFotoProduto(prod)}
                 <div class="produto-info">
-                    <strong>${escaparHtml(prod.nome)}</strong> ${alerta}<br>
+                    <strong>${escaparHtml(prod.nome)}</strong> ${alerta}${seloPromo(prod)}<br>
                     <small>Custo ${formatarMoeda(prod.custo)} • Varejo <span style="color: var(--primary);">${formatarMoeda(prod.preco)}</span> • Atacado ${formatarMoeda(prod.precoAtacado)}</small><br>
+                    ${temPromo(prod) ? `<small class="promo-economia">Promoção no varejo: ${escaparHtml(textoPromo(prod))}</small><br>` : ''}
                     <small style="color: var(--text-muted);">Margem varejo ${formatarMoeda(margemVarejo.valor)} (${formatarPercentual(margemVarejo.percentual)}) • atacado ${formatarMoeda(margemAtacado.valor)} (${formatarPercentual(margemAtacado.percentual)})</small><br>
                     <small>Estoque: <strong>${textoCaixas(prod)}</strong> • mínimo ${prod.minimoCaixas} cx</small>
                 </div>
@@ -1212,12 +1328,33 @@ async function salvarProduto() {
     const qtd = Number(document.getElementById('prod-qtd').value);
     const unFardo = Number(document.getElementById('prod-un-fardo').value);
     const minimoCaixas = Number(document.getElementById('prod-minimo-caixas').value);
+    const fotoUrl = document.getElementById('prod-foto-url').value.trim() || null;
+    const promoQtdTexto = document.getElementById('prod-promo-qtd').value.trim();
+    const promoPrecoTexto = document.getElementById('prod-promo-preco').value.trim();
+    const promoQtd = promoQtdTexto === '' ? null : Number(promoQtdTexto);
+    const promoPreco = promoPrecoTexto === '' ? null : parseMoeda(promoPrecoTexto);
 
     if (!nome) { alert('Informe o nome do produto.'); return; }
     if (Number.isNaN(custo) || Number.isNaN(preco) || Number.isNaN(atacadoLido)) return;
     if (!Number.isInteger(qtd) || qtd < 0) { alert('Quantidade inválida: use um número inteiro a partir de 0.'); return; }
     if (!Number.isInteger(unFardo) || unFardo < 1) { alert('Unidades por fardo: use um número inteiro a partir de 1.'); return; }
     if (!Number.isInteger(minimoCaixas) || minimoCaixas < 0) { alert('Estoque mínimo em caixas: use um número inteiro a partir de 0.'); return; }
+    if (fotoUrl && !/^(https?:\/\/|\/|\.\/)/i.test(fotoUrl)) {
+        alert('Foto inválida: informe uma URL começando com http:// ou https:// (ou deixe vazio).');
+        return;
+    }
+    if ((promoQtd === null) !== (promoPreco === null)) {
+        alert('Promoção incompleta: informe a quantidade E o preço do combo, ou deixe os dois vazios.');
+        return;
+    }
+    if (promoQtd !== null && (!Number.isInteger(promoQtd) || promoQtd <= 1)) {
+        alert('Quantidade da promoção: use um número inteiro maior que 1 (ex.: 3).');
+        return;
+    }
+    if (promoPreco !== null && (Number.isNaN(promoPreco) || promoPreco <= 0)) {
+        alert('Preço da promoção inválido. Use por exemplo 10,00.');
+        return;
+    }
 
     const duplicado = estoque.some(p =>
         p.nome.trim().toLowerCase() === nome.toLowerCase() && p.id !== editandoProdutoId);
@@ -1231,6 +1368,9 @@ async function salvarProduto() {
         estoque_un: qtd,
         un_por_fardo: unFardo,
         estoque_min_caixas: minimoCaixas,
+        foto_url: fotoUrl,
+        promo_qtd: promoQtd,
+        promo_preco: promoPreco,
         ativo: true
     };
 
@@ -1254,6 +1394,25 @@ function limparFormularioProduto() {
     document.getElementById('prod-qtd').value = '';
     document.getElementById('prod-un-fardo').value = '1';
     document.getElementById('prod-minimo-caixas').value = '2';
+    document.getElementById('prod-foto-url').value = '';
+    document.getElementById('prod-promo-qtd').value = '';
+    document.getElementById('prod-promo-preco').value = '';
+    atualizarPreviewFotoProduto();
+}
+
+function atualizarPreviewFotoProduto() {
+    const campo = document.getElementById('prod-foto-url');
+    const preview = document.getElementById('prod-foto-preview');
+    if (!campo || !preview) return;
+    const url = campo.value.trim();
+    if (url) {
+        preview.src = url;
+        preview.classList.remove('hidden');
+        preview.onerror = () => preview.classList.add('hidden');
+    } else {
+        preview.removeAttribute('src');
+        preview.classList.add('hidden');
+    }
 }
 
 function moedaParaCampo(valor) {
@@ -1271,6 +1430,11 @@ function editarProduto(id) {
     document.getElementById('prod-qtd').value = prod.qtd;
     document.getElementById('prod-un-fardo').value = prod.unFardo;
     document.getElementById('prod-minimo-caixas').value = prod.minimoCaixas;
+    document.getElementById('prod-foto-url').value = prod.fotoUrl || '';
+    document.getElementById('prod-promo-qtd').value = prod.promoQtd ?? '';
+    document.getElementById('prod-promo-preco').value =
+        prod.promoPreco === null || prod.promoPreco === undefined ? '' : moedaParaCampo(prod.promoPreco);
+    atualizarPreviewFotoProduto();
     document.getElementById('produto-form-titulo').innerText = 'Editar Produto';
     document.getElementById('produto-salvar-btn').innerText = 'Salvar alterações';
     document.getElementById('produto-cancelar-btn').classList.remove('hidden');
