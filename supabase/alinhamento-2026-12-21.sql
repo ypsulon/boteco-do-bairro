@@ -1,6 +1,23 @@
--- ALINHAMENTO 2026-12-21: banco era variante; derruba views p/ recriar no formato oficial
+-- ALINHAMENTO 2026-12-21: banco era variante; derruba views/funcoes/triggers
+-- conflitantes e reaplica o schema oficial (dados preservados).
 drop view if exists public.produtos_garcom cascade;
 drop view if exists public.comanda_itens_garcom cascade;
+drop function if exists public.adicionar_item(uuid, uuid, integer, text) cascade;
+drop function if exists public.cancelar_item(uuid) cascade;
+drop function if exists public.fechar_conta(uuid, text, boolean, numeric) cascade;
+drop function if exists public.fechar_conta(uuid, boolean, numeric, text) cascade;
+drop function if exists public.registrar_auditoria(text, text, text, jsonb) cascade;
+drop function if exists public.eh_dono() cascade;
+drop function if exists public.eh_equipe() cascade;
+drop function if exists public.papel_atual() cascade;
+drop function if exists public.abrir_mesa(uuid, text) cascade;
+drop function if exists public.ajustar_estoque(uuid, integer, text) cascade;
+drop function if exists public.transferir_mesa(uuid, uuid) cascade;
+drop trigger if exists produtos_atualizado_em on public.produtos;
+drop trigger if exists mesas_atualizado_em on public.mesas;
+drop trigger if exists fechamentos_atualizado_em on public.fechamentos;
+drop trigger if exists comanda_itens_toca_mesa on public.comanda_itens;
+drop trigger if exists ao_criar_usuario on auth.users;
 
 -- ============================================================
 -- BOTECO DO BAIRRO — backend Supabase (schema + segurança)
