@@ -714,7 +714,9 @@ function tipoPedidoAtual() {
 // Bloqueado p/ lançar: esgotado ou sem preço no tipo escolhido.
 // O botão continua tocável (aria-disabled) só para explicar o motivo.
 function produtoBloqueado(prod, tipo) {
-    return !prod || prod.qtd <= 0 || semPrecoNoTipo(prod, tipo);
+    if (!prod || semPrecoNoTipo(prod, tipo)) return true;
+    // Atacado e fardo fechado: precisa ter o fardo inteiro em estoque.
+    return tipo === 'atacado' ? prod.qtd < prod.unFardo : prod.qtd <= 0;
 }
 
 function selecionarProduto(id) {
@@ -723,6 +725,10 @@ function selecionarProduto(id) {
     const tipo = tipoPedidoAtual();
     if (prod.qtd <= 0) {
         alert(`"${prod.nome}" está esgotado no estoque.`);
+        return;
+    }
+    if (tipo === 'atacado' && prod.qtd < prod.unFardo) {
+        alert(`"${prod.nome}" no atacado é fardo fechado de ${prod.unFardo} un, mas só há ${prod.qtd} un em estoque.`);
         return;
     }
     if (semPrecoNoTipo(prod, tipo)) {
@@ -780,7 +786,7 @@ function preencherSelectProdutos() {
                 ${htmlFotoProduto(p, 'produto-foto item-foto')}
                 <span class="produto-opcao-info">
                     <strong>${escaparHtml(p.nome)}</strong>${seloPromo(p)}${seloSemPreco(p, tipo)}<br>
-                    <small>Varejo ${formatarMoeda(p.preco)} • Atacado ${formatarMoeda(p.precoAtacado)} • Disp: ${p.qtd} un${p.qtd <= 0 ? ' — ESGOTADO' : ''}</small>
+                    <small>Varejo ${formatarMoeda(p.preco)} • Atacado/fardo (${p.unFardo} un) ${formatarMoeda(p.precoAtacado)} • Disp: ${p.qtd} un${p.qtd <= 0 ? ' — ESGOTADO' : ''}</small>
                     ${semPreco ? `<br><small class="texto-sem-preco">⚠️ Sem preço ${tipo === 'atacado' && !semPrecoVarejo(p) ? 'de atacado' : 'de varejo'} — cadastre o preço do produto para lançar.</small>` : ''}
                 </span>
             </button>`;
@@ -906,8 +912,8 @@ function renderItensMesa() {
                     ${htmlFotoProduto(prod, 'produto-foto item-foto')}
                     <div>
                         <strong>${escaparHtml(item.nome)}</strong>
-                        <span class="badge ${item.tipo === 'atacado' ? 'badge-warning' : 'badge-neutra'}">${item.tipo.toUpperCase()}</span>${item.tipo === 'varejo' ? seloPromo(prod) : ''}<br>
-                        <small style="color: var(--text-muted);">${formatarMoeda(item.preco)} un. | Sub: ${subtotalHtml}</small>
+                        <span class="badge ${item.tipo === 'atacado' ? 'badge-warning' : 'badge-neutra'}">${item.tipo === 'atacado' ? 'ATACADO (FARDO)' : 'VAREJO'}</span>${item.tipo === 'varejo' ? seloPromo(prod) : ''}<br>
+                        <small style="color: var(--text-muted);">${formatarMoeda(item.preco)} ${item.tipo === 'atacado' ? 'fardo' : 'un.'} | Sub: ${subtotalHtml}</small>
                     </div>
                 </div>
                 ${controles}
@@ -1507,7 +1513,7 @@ function renderInventario() {
             ? '<span class="badge badge-danger">ESGOTADO</span>'
             : (emAlerta(prod) ? '<span class="badge badge-warning">ESTOQUE BAIXO</span>' : '');
         const margemVarejo = margem(prod.preco, prod.custo);
-        const margemAtacado = margem(prod.precoAtacado, prod.custo);
+        const margemAtacado = margem(prod.precoAtacado, prod.custo * prod.unFardo);
         const semPreco = semPrecoVarejo(prod);
         return `
             <div class="item-row produto-row ${semPreco ? 'produto-sem-preco' : ''}">
@@ -1515,7 +1521,7 @@ function renderInventario() {
                 <div class="produto-info">
                     <strong>${escaparHtml(prod.nome)}</strong> ${alerta}${seloPromo(prod)}${semPreco ? ' <span class="badge badge-sem-preco">⚠️ SEM PREÇO — cadastre o preço do produto</span>' : ''}<br>
                     ${semPreco ? '<small class="texto-sem-preco">⚠️ Sem preço de varejo: este produto não pode ser lançado na comanda. Toque em Editar e cadastre o preço.</small><br>' : ''}
-                    <small>Custo ${formatarMoeda(prod.custo)} • Varejo <span style="color: var(--primary);">${formatarMoeda(prod.preco)}</span> • Atacado ${formatarMoeda(prod.precoAtacado)}</small><br>
+                    <small>Custo ${formatarMoeda(prod.custo)} • Varejo <span style="color: var(--primary);">${formatarMoeda(prod.preco)}</span> • Atacado/fardo (${prod.unFardo} un) ${formatarMoeda(prod.precoAtacado)}</small><br>
                     ${temPromo(prod) ? `<small class="promo-economia">Promoção no varejo: ${escaparHtml(textoPromo(prod))}</small><br>` : ''}
                     <small style="color: var(--text-muted);">Margem varejo ${formatarMoeda(margemVarejo.valor)} (${formatarPercentual(margemVarejo.percentual)}) • atacado ${formatarMoeda(margemAtacado.valor)} (${formatarPercentual(margemAtacado.percentual)})</small><br>
                     <small>Estoque: <strong>${textoCaixas(prod)}</strong> • mínimo ${prod.minimoCaixas} cx</small>

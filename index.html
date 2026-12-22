@@ -79,7 +79,7 @@
         </div>
         <div class="row-inputs">
             <div class="field">
-                <label class="field-label" for="prod-atacado">Preço atacado (R$)</label>
+                <label class="field-label" for="prod-atacado">Preço atacado — fardo fechado (R$)</label>
                 <input type="text" inputmode="decimal" id="prod-atacado" placeholder="Ex: 13,00">
             </div>
             <div class="field">
@@ -255,7 +255,7 @@
             <div class="row-inputs align-center">
                 <select id="pedido-tipo" class="input-tipo" onchange="preencherSelectProdutos()">
                     <option value="varejo" selected>Varejo</option>
-                    <option value="atacado">Atacado</option>
+                    <option value="atacado">Atacado (fardo fechado)</option>
                 </select>
                 <input type="number" id="pedido-qtd" value="1" min="1" step="1" class="input-qtd">
                 <button class="btn btn-primary flex-1" id="btn-adicionar-item" onclick="adicionarItemMesa()">Adicionar</button>
